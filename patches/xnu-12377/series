@@ -1,0 +1,13 @@
+# OPPO Pad 6 (OPD2601 / MT6991) iPadOS 27.0.1 (xnu-12377.121.6, arm64e, 4 KiB pages) series.
+# Applied after arch:patches/xnu/series, soc:patches/xnu/series and os:patches/xnu/series.
+# zzyd (from UniXNU-sheng patches/xnu/) provides native_gpu_addon4_* context expected by
+# zzzz-sheng-ipados27-bringup.patch; the four core sheng/uke patches match the tested sequence
+# that passed git apply on xnu ac9718fb1af618d5ce8678d0dc6e8a58f252216f (78 patches total).
+zzyd-sheng-audio-addon-mount.patch
+zzye-sheng-cpu-idle.patch
+zzyf-sheng-amp.patch
+source-storage-runtime.patch
+zzzz-sheng-ipados27-bringup.patch
+uke-video-console-physical-fb.patch
+uke-video-console-text.patch
+opd2601-ufs-readonly-probe.patch

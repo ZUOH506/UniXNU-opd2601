@@ -1,0 +1,10 @@
+schema_version = 2
+
+[soc]
+name = "MT6991"
+description = "MediaTek MT6991Z / Dimensity 9500s (Cortex-X925 + 3x Cortex-X4 + 4x Cortex-A720, GICv3, 13 MHz timer, PSCI SMC)"
+source_repository = "https://github.com/oppo-source/android_kernel_modules_and_devicetree_oppo_mt6991"
+source_revision = "ee089cfc417fe13070b7038db9b93353b261471b"
+
+[components]
+include = []

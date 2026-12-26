@@ -1,0 +1,452 @@
+schema_version = 1
+
+[device]
+name = "opd2601"
+soc = "MT6991"
+os_profile = "ipados-27.0.1-24A446"
+summary = "OPPO Pad 6 (OPD2601, MediaTek MT6991Z Dimensity 9500s) source port of UniXNU Format-2 based on iPadOS 27.0.1. Stage 1 targets PSCI CPU + architected timer + GOP framebuffer text console (-uketextconsole) and a matching UEFI-Dali overlay, with no Immortalis-G925 Metal acceleration. Source and host validation only: not flashed or booted on hardware."
+
+[[area]]
+id = "configuration"
+status = "implemented"
+components = ["ArmDTPlatform"]
+paths = ["board.toml", "feeds.toml", "configs/**", "ci/**", "local.toml.example", ".gitignore", ".github/**", "proprietary-files.txt", "AGENTS.md"]
+inputs = [
+  "OPPO Pad 6 model OPD2601 running Android kernel device tree with root compatible mediatek,MT6991 (and mediatek,mt6991 fallback).",
+  "Pinned UniXNU Format-2 framework commit 5dc00d201496a1e7a72d1f5db23f041eb94ace1c and iPadOS 27.0.1 (24A446, xnu-12377.121.6) OS profile.",
+]
+configuration = [
+  "board.toml schema_version=2 selects ArmDTPlatform, ArmCpu, XnuPrelink and DarwinBoot; explicitly lists component:ArmDTPlatform and component:ArmCpu in kernel.archives because any component: entry disables automatic archive expansion.",
+  "OS profile ipados-27.0.1-24A446 is used without SoftwareAES (its os_abi is limited to iPadOS 17.7.11 arm64 kernel targets).",
+  "Local soc feed mt6991 points to soc/mt6991 in feeds.toml so no external authenticated SoC feed is required.",
+]
+procedure = [
+  "Run ./unixnu defconfig opd2601_bootstrap_defconfig -D <device-repo> and ./unixnu status --json from UniXNU framework 5dc00d2.",
+  "Run python3 scripts/check-board-inputs.py and python3 framework/scripts/porting-record.py check --device .",
+]
+findings = [
+  "Framework feeds.resolve on Format-2 resolves board-local package as kits/<kit> and unixnu-core/package as tree/package (holding UniXNUPkg and build.sh).",
+  "Using 4 KiB pages on MT6991 with iPadOS 27 requires -uketextconsole and use_contiguous_hint=0 kernel arguments recorded in board.toml.",
+]
+completion = [
+  "Configuration resolves to MT6991 SoC source, opd2601 device overlay and ipados-27.0.1-24A446 profile; archive_plan and patches.plan resolve without missing sources.",
+]
+limits = [
+  "Placeholder memory@0 node in dts/opd2601.dts stays status=\"disabled\" until apply-board-fdt.py is given a live device FDT.",
+]
+next_action = [
+  "Collect live /sys/firmware/fdt from OPPO Pad 6 and apply real DRAM windows before building any flashable/test image.",
+]
+evidence = [
+  { kind = "source", reference = "board.toml", result = "Host checks check-board-inputs.py, framework defconfig/status --json, archive_plan (8 entries) and patches.plan (78 patches) succeeded against framework 5dc00d2." },
+  { kind = "source", reference = "configs/opd2601_bootstrap_defconfig", result = "Bootstrap defconfig consumed by UniXNU defconfig on host." },
+  { kind = "source", reference = "feeds.toml", result = "Local mt6991 SoC feed resolves from soc/mt6991 without external feed." },
+]
+
+[[area]]
+id = "firmware"
+status = "implemented"
+components = ["DarwinBoot"]
+paths = ["patches/framework/**"]
+inputs = [
+  "UEFI-Dali (Mu-Silicium) pinned at commit 58729eb922b608b3691fbc59c04b2f35e0de75d2 with MT6991Pkg and SiliciumPkg support.",
+  "Companion repository uefi-opd2601 provides the opd2601Pkg DSC/FDF, BootShim, PlatformLib, DisplayDxe, KeypadDeviceLib and read-only PayloadDxe overlay.",
+]
+configuration = [
+  "board.toml [firmware] sets config=\"opd2601\", dsc=\"Platforms/OPPO/opd2601Pkg/opd2601.dsc\", 64 MiB FD and PACKAGES_PATH entries including {uefi}/Platforms/OPPO, Silicium, MT6991 paths, {tree}/package, {tree}/drivers/DarwinBoot and {edk2}.",
+  "[firmware.defines] sets DEVICE_MODEL=\"OPD2601\" and ENABLE_SECUREBOOT=\"0\" because firmware.py calls edk2 build directly instead of stuart.",
+]
+procedure = [
+  "Run uefi-opd2601/scripts/prepare-workspace.sh to clone pinned UEFI-Dali, initialize submodules (including Mu_Basecore libfdt) and apply the 6 exact MuPatches verified by verify_mu_patches.py.",
+  "Build via UniXNU ./unixnu build kernel package payload firmware (framework cmd_build executes payload before firmware) or uefi-opd2601/scripts/build-all.sh.",
+]
+findings = [
+  "firmware.py requires Resources/Scripts/mkbootimg.py in the workspace and verifies the output FD size equals 64 MiB (0x4000000).",
+  "Firmware preflight script prepare-uefi-payload.py runs with cwd=ctx.tree and finds ctx.work/payload/payload.img, validating FAT signature and max size before copying to $UNIXNU_UEFI/out/opd2601-payload.img.",
+  "Direct edk2 build via firmware.py needs ENABLE_SECUREBOOT=\"0\" in board.toml [firmware.defines] because stuart normally injects it.",
+]
+completion = [
+  "Firmware overlay C sources pass -Werror syntax checks against real Mu/Silicium headers and overlay static checks; firmware preflight tested end-to-end on host with a synthetic 64 MiB FAT image.",
+]
+limits = [
+  "Full EDK II build/AutoGen/link of SILICIUM_UEFI.fd and on-device UEFI execution have NOT been performed in this environment.",
+]
+next_action = [
+  "Run full EDK II CLANGPDB build on a Linux host with BaseTools built and validate SEC memory map and GOP output on a spare device.",
+]
+evidence = [
+  { kind = "source", reference = "scripts/prepare-uefi-payload.py", result = "Preflight tested on host: rejects disabled placeholder memory and copies a valid 64 MiB FAT payload.img into UEFI out/ directory." },
+  { kind = "source", reference = "board.toml", result = "Firmware PACKAGES_PATH, preflight hook and ENABLE_SECUREBOOT=\"0\" configured." },
+  { kind = "source", reference = "https://github.com/localhosts-A/UEFI-Dali/tree/58729eb922b608b3691fbc59c04b2f35e0de75d2", result = "Pinned upstream Mu-Silicium base from which MT6991Pkg and MuPatches were derived." },
+]
+
+[[area]]
+id = "cpu"
+status = "implemented"
+components = ["ArmCpu"]
+paths = ["soc/**"]
+inputs = [
+  "MT6991Z (Dimensity 9500s) CPU topology from OPPO official DTS: 4x Cortex-A720, 3x Cortex-X4, 1x Cortex-X925 (MPIDR aff0 0x0..0x300, 0x400..0x600, 0x700), PSCI method \"smc\".",
+  "ARM architectural timer compatible arm,armv8-timer with clock-frequency 13000000 (13 MHz) and PPI interrupts 13/14/11/10 (GIC INTIDs 29/30/27/26).",
+]
+configuration = [
+  "soc/mt6991/dts/mt6991.dtsi declares 8 CPU nodes without cpu-map and timebase-frequency=<13000000>; soc/mt6991/configs/mt6991.config sets SoC XNU config fragments.",
+  "kernel_args keep smp=1 for first bring-up boot until PSCI SMP/IPI is validated; remove smp=1 only after single-core boot and timer interrupts work.",
+  "platform-power-hook.patch in soc/mt6991/patches/xnu is guarded by XNU_SHENG_PMGR so MT6991 builds a no-op hook rather than referencing sheng PMGR symbols.",
+]
+procedure = [
+  "Verify dtc compiles opd2601.dts including soc/mt6991/dts cleanly and check ArmCpu selected in board.toml.",
+  "Test PSCI CPU_ON and generic timer PPI delivery on hardware in later single-step bring-up stages.",
+]
+findings = [
+  "OPPO official DTS root compatible is mixed-case \"mediatek,MT6991\" while device trees may also carry lowercase \"mediatek,mt6991\"; code and scripts accept both.",
+  "MT6991 timer PPI numbers (29/30/27/26) match MT6991Pkg.dsc.inc PcdArmArchTimerSec/Phys/Virt/Hyp IntrNum settings.",
+]
+completion = [
+  "SoC DTS, config and stub archive build script are host-validated; Opd2601Stubs.c/Opd2601UfsProbe.c pass clang -Werror cross-syntax checks.",
+]
+limits = [
+  "Secondary CPU bring-up (PSCI CPU_ON beyond boot CPU) and SMP IPI handling are untested on hardware; stage-1 boot args keep smp=1.",
+]
+next_action = [
+  "Boot with smp=1 first, verify architected timer interrupt delivery, then enable SMP step by step.",
+]
+evidence = [
+  { kind = "source", reference = "soc/mt6991/dts/mt6991.dtsi", result = "8-core MT6991 CPU and 13 MHz timer device tree layer verified with dtc in board compile_hardware test." },
+  { kind = "source", reference = "soc/mt6991/configs/mt6991.config", result = "SoC config fragment included in board config_fragments." },
+  { kind = "source", reference = "soc/mt6991/patches/xnu/platform-power-hook.patch", result = "PMGR hook stub kept XNU_SHENG_PMGR-guarded for cross-SoC compatibility." },
+]
+
+[[area]]
+id = "memory"
+status = "implemented"
+components = []
+paths = ["dts/**", "scripts/apply-board-fdt.py", "tests/**", "scripts/collect-device-info.sh"]
+inputs = [
+  "Live FDT from OPPO Pad 6 (/sys/firmware/fdt) and stock boot.img for the exact firmware build.",
+  "UEFI arena requires 328 MiB contiguous footprint (64 MiB FD + 256 KiB stack + 4 MiB FDT slot + 256 MiB DXE heap at offsets FD, +0x4000000, +0x4100000, +0x4800000).",
+]
+configuration = [
+  "dts/opd2601.dts memory@0 is a disabled placeholder until apply-board-fdt.py --write fills one verified contiguous XNU window; board.toml payload.dram_size and owned_memory_size are synchronized atomically.",
+  "apply-board-fdt.py also synchronizes UEFI workspace opd2601.toml FD base, opd2601.dsc PcdCPUCoresStackBase and Mt6991PlatformLib.h OPD2601_* macros.",
+  "owned_memory_size is capped at 1 GiB (0x40000000) so DarwinBoot can find a contiguous EfiConventionalMemory window while UEFI DXE Heap (256 MiB) stays independent.",
+]
+procedure = [
+  "Run scripts/collect-device-info.sh on the tablet to dump live FDT, then run scripts/apply-board-fdt.py --fdt live.dtb --stock-boot boot.img --write --uefi-dir <uefi-ws> and repeat with --check.",
+]
+findings = [
+  "Both host planner and UEFI PlatformLib exclude /reserved-memory, memreserve entries, pkvm protected regions, chosen initrd and dynamic size+alloc-ranges pools before choosing windows.",
+  "MemoryInitPei sorts mMap in place and dead-loops on overlaps at or above PcdSystemMemoryBase (0x80000000): UEFI PlatformLib MapMmioRange therefore refuses non-4K-aligned or overlapping MMIO ranges.",
+]
+completion = [
+  "Host unit tests (4 tests including end-to-end temp-repo CLI --write/--check) and synthetic FDT -> board dts/board.toml -> firmware preflight -> framework devicetree.generate ADT chain passed.",
+]
+limits = [
+  "Default checked-in dts memory window is disabled placeholder; layout is untested against a real OPPO Pad 6 live FDT dump.",
+]
+next_action = [
+  "Apply real live FDT on a dump from the target tablet, inspect layout.json, then rebuild both firmware and board DTS/ADT.",
+]
+evidence = [
+  { kind = "source", reference = "scripts/apply-board-fdt.py", result = "Host layout planner, writer and checker verified with synthetic multi-bank/reserved/dynamic-pool FDT; fixed collect_blocked tuple unpack bug in --check found during end-to-end test." },
+  { kind = "source", reference = "tests/test_board_fdt.py", result = "4 unit tests pass, including isolated temp-copy --write/--check roundtrip with UEFI overlay sync." },
+  { kind = "source", reference = "dts/opd2601.dts", result = "Fail-closed disabled placeholder memory node verified present before live FDT application." },
+]
+
+[[area]]
+id = "storage"
+status = "implemented"
+components = []
+paths = ["package/**", "scripts/build-opd2601-stubs.py", "patches/xnu-12377/opd2601-ufs-readonly-probe.patch", "patches/xnu-12377/source-storage-runtime.patch", "patches/xnu-12377/series"]
+inputs = [
+  "MT6991 UFS host controller register map must be confirmed from live FDT on OPPO Pad 6 before any MMIO read.",
+  "No sheng UFS driver or Apple S3E/AVD UFS stack is selected for MT6991 in stage 1.",
+]
+configuration = [
+  "Opd2601Stubs.c provides no-op board hooks and Opd2601UfsProbe.c implements a strictly read-only UFS register probe gated behind kernel arg opd2601-ufs-probe=1 (default off, zero MMIO writes).",
+  "scripts/build-opd2601-stubs.py reuses XNU build compile records (Apple clang, arm64e, -mgeneral-regs-only) to compile and archive libOpd2601Stubs.a.",
+]
+procedure = [
+  "Verify stubs compile with clang -Werror cross-syntax check on host, then inspect UFS register snapshot from kernel log if probe flag is explicitly enabled later.",
+]
+findings = [
+  "Enabling UFS register snapshots is separated from any block I/O: stage-1 deliberately avoids claiming a working UFS block driver or root filesystem mount.",
+  "archive list build-opd2601-stubs.py is present in board.toml kernel.archives and validated by framework archive_plan.",
+]
+completion = [
+  "libOpd2601Stubs sources pass host clang -Werror cross-syntax checks and archive_plan includes the stub build step.",
+]
+limits = [
+  "No UFS block driver, GPT reading, userdata mount or persistent Data volume is implemented or verified on OPPO Pad 6.",
+]
+next_action = [
+  "After live FDT confirms UFS registers, implement read-only block reads first before considering Data/root volume mounting.",
+]
+evidence = [
+  { kind = "source", reference = "package/Opd2601UfsProbe.c", result = "Read-only UFS probe source present and clang -Werror syntax-checked; zero MMIO writes by design." },
+  { kind = "source", reference = "package/Opd2601Stubs.c", result = "Board stub source cross-syntax-checked and wired into kernel.archives." },
+  { kind = "source", reference = "patches/xnu-12377/opd2601-ufs-readonly-probe.patch", result = "Patch applies cleanly on XNU ac9718fb in the 78-patch git apply series test." },
+]
+
+[[area]]
+id = "display"
+status = "implemented"
+components = []
+paths = ["patches/xnu-12377/uke-video-console-text.patch", "patches/xnu-12377/uke-video-console-physical-fb.patch", "scripts/check-board-inputs.py"]
+inputs = [
+  "LK handoff framebuffer parameters in live FDT /chosen (atag,videolfb-fb_base_l/h and atag,videolfb-vramSize) or simple-framebuffer node.",
+  "UEFI GOP driver in companion uefi-opd2601 overlay (Opd2601DisplayDxe) publishing framebuffer geometry over GOP.",
+]
+configuration = [
+  "board.toml payload.kernel_args includes -uketextconsole and serial=3/-v so XNU draws text directly on the UEFI GOP physical framebuffer.",
+  "Companion UEFI DisplayDxe probes simple-framebuffer FDT geometry first, then read-only MT6991 EXDMA scanout registers, validates address/pitch inside Display Reserved and never writes DSI/OVL/mutex/clock registers.",
+]
+procedure = [
+  "Check dts/board compile and verify -uketextconsole in board.toml kernel_args on host; on hardware verify GOP fills screen with UEFI/DarwinBoot diagnostics and XNU text console after ExitBootServices.",
+]
+findings = [
+  "Physical framebuffer address must come from live FDT/reserved ranges rather than hardcoded Xiaomi dali addresses; Display Reserved is added as MEM_RES/Reserv so UEFI allocator does not hand scanout memory to general heap.",
+  "Command-mode DSI panels may stop scanning out if LK does not enable auto-refresh; DisplayDxe intentionally avoids touching display controller registers to refresh.",
+]
+completion = [
+  "XNU text console patches apply cleanly in the 78-patch XNU git apply test; UEFI DisplayDxe.c passes clang -Werror against real GOP headers.",
+]
+limits = [
+  "No native panel timing/backlight driver, no XNU native display framebuffer driver and no Metal/compositor acceleration in stage 1.",
+]
+next_action = [
+  "Verify GOP address/stride from live device FDT or EXDMA read-only probe and confirm panel refresh behavior after LK handoff on hardware.",
+]
+evidence = [
+  { kind = "source", reference = "patches/xnu-12377/uke-video-console-text.patch", result = "Patch applies cleanly on pinned XNU ac9718fb in host git apply test." },
+  { kind = "source", reference = "patches/xnu-12377/uke-video-console-physical-fb.patch", result = "Physical framebuffer console patch applies cleanly on XNU ac9718fb." },
+  { kind = "source", reference = "board.toml", result = "Kernel command line carries -uketextconsole and use_contiguous_hint=0 for 4 KiB page boot." },
+]
+
+[[area]]
+id = "input"
+status = "planned"
+components = []
+paths = ["docs/**", "README.md", "README.zh-CN.md"]
+inputs = [
+  "MT6363 PMIC keys via SPMI controller at 0x1c01a000 and gpio-keys volume keys on pio 0x1002d000 (GPIO60 volume down per OPPO official DTS).",
+  "MT6363 key state in TOPSTATUS register 0x1E (power bit1 active-low, volume-down bit3 active-low).",
+]
+configuration = [
+  "Stage-1 XNU has no touch or HID keypad driver selected in board.toml components. Keypad support implemented for the UEFI menu stage lives in companion uefi-opd2601 overlay (KeypadDeviceLib).",
+]
+procedure = [
+  "In UEFI: verify GPIO60 DIN formula and MT6363 TOPSTATUS power bit to navigate DiagnosticBdsDxe menu; in XNU stage 1 no touch input is expected.",
+]
+findings = [
+  "OPPO official mt6363.dtsi uses linux,keycodes 116 for power and 115 for home (different from dali home=114): overlay PmicKeys checks power=116 and does not hardcode home=114.",
+  "MT6991 new PIO read-only offsets verified: DIN = base + 0x200 + (pin/32)*0x10; MODE/DIR registers are never written for input keys.",
+]
+completion = [
+  "Companion UEFI KeypadDeviceLib and PmicKeys pass real-header -Werror checks.",
+]
+limits = [
+  "Touch panel, stylus and XNU HID button reporting are not implemented in stage 1; buttons in ADT are descriptive only.",
+]
+next_action = [
+  "After kernel text console bring-up works, add an MT6363/GPIO key driver and then a touch panel driver matching OPPO Pad 6 hardware.",
+]
+evidence = [
+]
+
+[[area]]
+id = "gpu"
+status = "planned"
+components = []
+paths = ["patches/xnu-12377/zzzz-sheng-ipados27-bringup.patch", "patches/xnu-12377/zzyd-sheng-audio-addon-mount.patch"]
+inputs = [
+  "Mali Immortalis-G925 MC12 GPU on MT6991Z is ARM Mali architecture, not Apple Metal GPU and not Qualcomm Adreno.",
+]
+configuration = [
+  "board.toml components.include intentionally excludes Adreno740, AdrenoMetal, NativeMetal and GopFramebuffer display drivers; text output goes through UEFI GOP (-uketextconsole).",
+]
+procedure = [
+  "Do not select sheng Adreno740 kext prelink modules for MT6991: sheng GPU drivers target SM8550 Adreno 740 hardware and would not bind or could panic on Immortalis-G925.",
+]
+findings = [
+  "GopFramebuffer/NativeMetal components are not in components.include and board.toml keeps kernel.prelink regression_policy empty to avoid sheng-only display/HID regression failures.",
+]
+completion = [
+  "No native Metal GPU acceleration is available or claimed in stage 1.",
+]
+limits = [
+  "GPU acceleration absent by design in stage 1 while GOP text console path is selected.",
+]
+next_action = [
+  "Investigate whether UEFI GOP remains sufficient for text-only bring-up debugging; keep GPU disabled in kernel config until a Mali-compatible path exists.",
+]
+evidence = [
+  { kind = "source", reference = "board.toml", result = "components.include excludes Adreno740 and Metal components on Immortalis-G925 hardware." },
+]
+
+[[area]]
+id = "network"
+status = "planned"
+components = []
+paths = ["proprietary-files.txt"]
+inputs = [
+  "MT6991 tablet Wi-Fi/BT combo chip and bus topology must be read from live FDT (not assumed from Xiaomi Pad 6S).",
+]
+configuration = [
+  "Stage-1 DTS and board.toml do not enable or attach any Wi-Fi, Bluetooth, modem or Ethernet driver.",
+]
+procedure = [
+  "Collect live FDT wireless nodes using scripts/collect-device-info.sh for inventory only; do not load Qualcomm/Samsung sheng Wi-Fi drivers on MT6991 hardware.",
+]
+findings = [
+  "sheng network drivers and firmware paths are SoC-specific to SM8550 and are intentionally omitted from MT6991 configuration.",
+]
+completion = [
+  "Configuration leaves wireless disabled by default.",
+]
+limits = [
+  "No Wi-Fi, Bluetooth, cellular baseband or Ethernet network connectivity in stage 1.",
+]
+next_action = [
+  "Identify actual wireless chip and interface from live FDT before planning a network driver port.",
+]
+evidence = [
+  { kind = "source", reference = "proprietary-files.txt", result = "Proprietary file manifest kept separate so no unverified proprietary blobs are bundled in source port." },
+]
+
+[[area]]
+id = "audio"
+status = "planned"
+components = []
+paths = ["patches/xnu-12377/zzyd-sheng-audio-addon-mount.patch"]
+inputs = [
+  "MT6991 audio subsystem (audio DSP/SCP, AFE, I2S/AWE smart amplifiers and speaker codec) differs from SM8550 sheng audio.",
+]
+configuration = [
+  "MT6991-specific audio drivers are not selected. Original sheng zzyd-sheng-audio-addon-mount.patch is carried in patches/xnu-12377/series solely because sheng OS patch zzzz-sheng-ipados27-bringup.patch references symbols (native_gpu_addon4_stage/status) it defines.",
+]
+procedure = [
+  "Apply full 78-patch device series with git apply on pinned XNU ac9718fb1af618d5ce8678d0dc6e8a58f252216f to confirm clean application including patch ordering around zzyd/zzzz.",
+]
+findings = [
+  "Without including zzyd-sheng-audio-addon-mount.patch in series, zzzz-sheng-ipados27-bringup.patch context/hunks failed cleanly applying; including it in series resolved symbol/context dependency on host.",
+]
+completion = [
+  "All 9 device series entries and combined arch+soc+os+device 78 patches applied cleanly on host against real XNU source.",
+]
+limits = [
+  "No speaker, microphone, codec or audio playback support on OPPO Pad 6 in stage 1; audio addon contents are not part of MT6991 build.",
+]
+next_action = [
+  "Keep audio disabled during initial bring-up; revisit audio only after root filesystem and PMIC/interconnect bus drivers exist.",
+]
+evidence = [
+  { kind = "source", reference = "patches/xnu-12377/zzyd-sheng-audio-addon-mount.patch", result = "Included for symbol compatibility with zzzz-sheng-ipados27-bringup.patch, not as an MT6991 audio driver claim." },
+]
+
+[[area]]
+id = "power"
+status = "planned"
+components = []
+paths = ["soc/mt6991/patches/xnu/platform-power-hook.patch", "soc/mt6991/patches/xnu/series", "patches/xnu-12377/zzye-sheng-cpu-idle.patch", "patches/xnu-12377/zzyf-sheng-amp.patch"]
+inputs = [
+  "MT6991 has no Apple PMGR (Power Manager); CPU idle and DVFS are controlled via ARM PSCI SMC and MediaTek SPM/clock hardware.",
+  "Watchdog RGU at 0x1c010000 from OPPO official DTS watchdog node.",
+]
+configuration = [
+  "board.toml ADT sets vmm-present=1 and sleep-disabled=1 and kernel_args include disable-watchdogd=1 to avoid AMFI PMGR panic and watchdog daemon timeouts during bring-up.",
+  "Companion UEFI PlatformLib stops inherited RGU watchdog at boot with read-back verification and fails closed if the watchdog cannot be confirmed off.",
+]
+procedure = [
+  "Keep platform-power-hook.patch in soc/mt6991/patches/xnu/series guarded by XNU_SHENG_PMGR so MT6991 uses safe no-op stubs while os-series zzz-boot-progress patches remain compatible.",
+]
+findings = [
+  "Defining XNU_SHENG_PMGR on MT6991 would pull sheng-specific PMGR calls: leaving it undefined on MT6991 is intentional and required for cross-SoC builds.",
+  "MTK RGU watchdog max timeout is about 31 seconds; any UEFI fastboot recovery timer configuration is bounded to 2-31 seconds and defaults to auto-fastboot disabled.",
+]
+completion = [
+  "Host configuration and patch application checks pass.",
+]
+limits = [
+  "Apple-style PMGR, DVFS, thermal throttling and deep sleep are not implemented on MT6991; battery life and suspend/resume will not work in stage 1.",
+]
+next_action = [
+  "Verify RGU watchdog stays disabled during long kernel boot on hardware and keep sleep-disabled=1 until power domains are mapped.",
+]
+evidence = [
+  { kind = "source", reference = "soc/mt6991/patches/xnu/platform-power-hook.patch", result = "Macro-guarded no-op power hook verified present and applied in XNU patch series." },
+  { kind = "source", reference = "board.toml", result = "ADT vmm-present and sleep-disabled flags set for PMGR-less MediaTek SoC bring-up." },
+]
+
+[[area]]
+id = "packaging"
+status = "implemented"
+components = ["XnuPrelink"]
+paths = ["scripts/package.sh", "scripts/prepare-uefi-payload.py"]
+inputs = [
+  "XnuPrelink kit and prelink step in UniXNU framework, original iPadOS 27.0.1 kernelcache for prelink, and built SILICIUM_UEFI.fd (exactly 64 MiB).",
+  "Stock OPPO Pad 6 boot.img with Android boot header version 4 (4096-byte header) and lz4 CLI for legacy LZ4 format.",
+]
+configuration = [
+  "board.toml [kernel] patch_series lists arch, soc, os and device (patches/xnu-12377/series) series; kernel.archives explicitly lists component archives and scripts/build-opd2601-stubs.py.",
+  "XNU prelink uses board.toml [kernel.prelink] with empty regression_policy so sheng-only display/HID regression checks do not block MT6991 prelink.",
+  "Companion uefi-opd2601/tools/pack_boot.py packs 4096-byte ARM64 Image shim + 64 MiB FD, lz4 -l legacy compression with round-trip verification, into boot v4 header (offsets 8/12/1580 updated, 4 KiB aligned).",
+]
+procedure = [
+  "Run ./unixnu build kernel package payload firmware via scripts or build-all.sh; pack boot image via pack_boot.py. Never write lk/preloader/tee/vbmeta and only test boot partitions.",
+]
+findings = [
+  "Framework cli.py cmd_build executes steps in fixed internal order kernel -> package -> payload -> firmware regardless of positional argument order: this guarantees payload.img exists before firmware preflight copies it into FD.",
+  "MTK LK expects legacy LZ4 (lz4 -l) format when decompressing kernel payload; standard LZ4 frame format is rejected by some LK builds, so pack_boot.py round-trips via lz4 -d -c.",
+  "pack_boot.py validates target partition names (only boot/boot_a/boot_b) and refuses packing when the configured UEFI arena overlaps FDT reserved regions.",
+]
+completion = [
+  "pack_boot.py unit tests pass including 64 MiB synthetic FD LZ4 roundtrip and shim 4096-byte layout; firmware preflight tested with a 64 MiB FAT image.",
+]
+limits = [
+  "Final XNU kernel.macho prelink and full 64 MiB firmware FD were not built in this sandbox (requires Apple arm64e XNU toolchain and full Mu submodules).",
+]
+next_action = [
+  "On a Linux build host with full Mu submodules and XNU toolchain, produce FD and boot image, verify SHA256SUMS and keep stock boot.img for recovery.",
+]
+evidence = [
+  { kind = "source", reference = "scripts/prepare-uefi-payload.py", result = "Firmware preflight hook validated on host with synthetic FAT image and disabled-memory guard." },
+  { kind = "source", reference = "scripts/package.sh", result = "Identical-to-framework packaging entry script invoking unixnu release -D for this device repo." },
+  { kind = "source", reference = "board.toml", result = "XnuPrelink selected in components and archive plan resolved to 8 entries on framework 5dc00d2." },
+]
+
+[[area]]
+id = "diagnostics"
+status = "implemented"
+components = []
+paths = ["scripts/check-board-inputs.py", "scripts/collect-device-info.sh", "patches/xnu-12377/series", "docs/host-validation.md"]
+inputs = [
+  "Host Python 3.11+ (tomllib), dtc, clang for cross syntax checks, and Android shell access on target for collect-device-info.sh.",
+]
+configuration = [
+  "scripts/check-board-inputs.py checks board.toml metadata, archive entries, SoC config and fail-closed placeholder DTS consistency without requiring live FDT.",
+  "scripts/collect-device-info.sh gathers live FDT, property dumps and relevant partition metadata for host inspection (never flashes).",
+]
+procedure = [
+  "Run python3 scripts/check-board-inputs.py, python3 tests/test_board_fdt.py -v, and uefi-opd2601 host-check workflow locally before any build attempt.",
+  "On target Android, run collect-device-info.sh to produce an evidence bundle containing /sys/firmware/fdt and kernel cmdline/properties.",
+]
+findings = [
+  "RamoopsSerialPortLib in companion UEFI overlay writes only to a private 64 KiB RAM ring buffer and never to hardcoded physical pstore addresses; therefore stage-1 visible diagnostics are UEFI GOP screen + XNU -uketextconsole text, not external UART logs.",
+  "scripts/apply-board-fdt.py --check crashed on tuple unpack of collect_blocked triples during first end-to-end test; fixed to unpack (_label, bb, bs) and covered by new regression unit test.",
+]
+completion = [
+  "Host checks scripts/check-board-inputs.py, 4 device unit tests, 8 UEFI unit tests, overlay static checks and 9/9 C file -Werror checks all pass.",
+]
+limits = [
+  "Without working serial/pstore output on device, early boot hangs before GOP console initialization may require physical screen observation or external debug probes.",
+]
+next_action = [
+  "Keep host validation logs and layout.json alongside each test build and only attach verified sha256 manifest (never IPSW or kernel binaries) to build logs.",
+]
+evidence = [
+  { kind = "source", reference = "scripts/check-board-inputs.py", result = "Executed successfully on repository: PASS for board.toml, SoC metadata, archive list and DTS checks." },
+  { kind = "source", reference = "scripts/collect-device-info.sh", result = "Device data collection script included for live FDT and property capture." },
+  { kind = "source", reference = "tests/test_board_fdt.py", result = "4 unit tests pass including CLI --write/--check and fail-closed placeholder test." },
+  { kind = "source", reference = "docs/host-validation.md", result = "Consolidated record of executed host validations and unverified boundaries." },
+]

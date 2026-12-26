@@ -1,0 +1,38 @@
+name: Host checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install host tools
+        run: sudo apt-get update && sudo apt-get install -y device-tree-compiler
+      - name: Checkout pinned UniXNU framework
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: UniXNU/UniXNU
+          ref: 5dc00d201496a1e7a72d1f5db23f041eb94ace1c
+          path: framework
+          persist-credentials: false
+      - name: Static board checks and unit tests
+        env:
+          UNIXNU_CORE: ${{ github.workspace }}/framework
+        run: |
+          python3 scripts/check-board-inputs.py
+          python3 tests/test_board_fdt.py -v
+          python3 scripts/apply-board-fdt.py --help > /dev/null
+      - name: Porting record check
+        run: python3 framework/scripts/porting-record.py check --device "$GITHUB_WORKSPACE"
+      - name: Framework defconfig resolution
+        working-directory: framework
+        env:
+          UNIXNU_DEVICE: ${{ github.workspace }}
+        run: ./unixnu defconfig opd2601_bootstrap_defconfig -D "$UNIXNU_DEVICE"

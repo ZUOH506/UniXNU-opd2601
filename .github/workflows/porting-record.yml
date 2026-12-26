@@ -1,0 +1,8 @@
+name: Porting record
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  check:
+    uses: UniXNU/UniXNU/.github/workflows/porting-record.yml@main

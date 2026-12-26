@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/dts-v1/;
+/include/ "mt6991.dtsi"
+
+/ {
+	model = "OPPO Pad 6 (OPD2601)";
+	compatible = "oppo,opd2601", "mediatek,mt6991";
+
+	/*
+	 * FAIL-CLOSED PLACEHOLDER — status = "disabled" is intentional.
+	 *
+	 * Never invent a DRAM window for this board. Before running payload/packaging
+	 * you MUST dump /sys/firmware/fdt from a live OPPO Pad 6 OPD2601 (matching the
+	 * exact ColorOS build you will boot under) and run:
+	 *
+	 *   python3 scripts/apply-board-fdt.py --fdt live.dtb \
+	 *       --stock-boot stock-boot.img --write
+	 *
+	 * That script selects a contiguous DRAM range that avoids the UEFI arena,
+	 * memreserve, /reserved-memory, pkvm protected regions, Linux initrd and the
+	 * LK kernel/ramdisk load extents, writes its base/size here, removes
+	 * status = "disabled", and updates board.toml dram_size + owned_memory_size.
+	 * Until then devicetree.py refuses to generate an ADT for this board.
+	 */
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x0 0x0 0x0>;
+		status = "disabled";
+	};
+
+	/*
+	 * FDT input markers recorded by apply-board-fdt.py (informational only).
+	 */
+	unixnu-board-inputs {
+		board-model = "OPD2601";
+		soc-part-number = "MT6991Z";
+		gpu = "Arm Immortalis-G925 MC12 (no native Metal driver; GOP/text console only)";
+		fdt-source = "pending: run scripts/collect-device-info.sh and scripts/apply-board-fdt.py";
+	};
+};

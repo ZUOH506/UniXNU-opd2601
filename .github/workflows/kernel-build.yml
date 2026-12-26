@@ -1,0 +1,116 @@
+name: macOS arm64e kernel build
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: opd2601-kernel-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  UNIXNU_DEVICE: ${{ github.workspace }}/device
+  DEFCONFIG: opd2601_bootstrap_defconfig
+  FRAMEWORK_REVISION: 5dc00d201496a1e7a72d1f5db23f041eb94ace1c
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-kernel:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - name: Check out device repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Check out pinned UniXNU framework
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ env.FRAMEWORK_REVISION }}
+          path: framework
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install host tools
+        run: |
+          brew install llvm lld mtools dtc openssl@3 zstd unifdef
+          echo "OPENSSL=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+
+      - name: Configure and verify patch plan
+        working-directory: framework
+        run: |
+          test "$(cat ../device/ci/framework-revision)" = "$FRAMEWORK_REVISION"
+          test "$(git rev-parse HEAD)" = "$FRAMEWORK_REVISION"
+          git apply ../device/patches/framework/prepare-xnu-source.patch
+          ./unixnu defconfig "$DEFCONFIG" -D "$UNIXNU_DEVICE"
+          python3 - "$UNIXNU_DEVICE" <<'PY'
+          import os, sys, tomllib
+          sys.path.insert(0, 'scripts')
+          from unixnu.cli import parser
+          from unixnu.config import Context
+          from unixnu import kernel, patches
+          ctx = Context(parser().parse_args(['status']))
+          board = tomllib.loads(open(os.path.join(os.environ['UNIXNU_DEVICE'], 'board.toml'), 'rb').read())
+          archives = kernel.archive_plan(ctx)
+          print('archive plan:', archives)
+          for p in patches.plan(ctx, {}):
+              print('patch:', p.name)
+          PY
+
+      - name: Build arm64e kernel
+        working-directory: framework
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./unixnu build kernel -D "$UNIXNU_DEVICE"
+
+      - name: Collect text logs and SHA-256 manifest only
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, re
+          from pathlib import Path
+          dest = Path(os.environ['RUNNER_TEMP']) / 'public-logs'
+          dest.mkdir(exist_ok=True)
+          logs = list(Path('framework/out').rglob('logs/*.log')) if Path('framework/out').is_dir() else []
+          lines = []
+          for f in sorted(logs):
+              raw = f.read_bytes()
+              if b'\0' in raw:
+                  continue
+              text = raw.decode('utf-8', 'replace')
+              text = re.sub(r'https?://[^\s"\']*[?&](?:token|sig|signature|key|X-Amz-Signature)=[^\s"\']*',
+                            '***', text, flags=re.I)
+              out = dest / f.name
+              out.write_text(text)
+              lines.append(f'{hashlib.sha256(text.encode()).hexdigest()}  {f.name}')
+          (dest / 'SHA256SUMS.txt').write_text('\n'.join(lines) + '\n')
+          PY
+
+      - name: Upload build logs (never kernels/IPSWs)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opd2601-kernel-logs-${{ github.run_id }}
+          path: ${{ runner.temp }}/public-logs/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Remove Apple source-derived build tree
+        if: always()
+        run: rm -rf framework/out device/build

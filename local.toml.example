@@ -1,0 +1,4 @@
+# Copy to local.toml (gitignored) to use local module checkouts without network fetch.
+[local]
+# drivers = "~/Code/dev/drivers"
+# kits = "~/Code/dev/kits"

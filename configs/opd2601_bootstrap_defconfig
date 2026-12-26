@@ -1,0 +1,22 @@
+# OPPO Pad 6 (OPD2601 / MT6991Z) Stage-1 bootstrap defconfig.
+# iPadOS 27.0.1 (xnu-12377.121.6) arm64e, 4 KiB pages. Apple clang with fourth
+# __ptrauth argument (authenticates-null-values) is required; do not replace it.
+CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
+CONFIG_XNU_BUILD_ARCHIVES=y
+CONFIG_XNU_SOURCE_CORECRYPTO14=y
+CONFIG_XNU_SOURCE_PTHREAD=y
+CONFIG_XNU_ARM_DT_PLATFORM=y
+CONFIG_XNU_ARMCPU=y
+CONFIG_XNU_NATIVE_ARCH_TIMER=y
+CONFIG_XNU_NATIVE_PAN=y
+CONFIG_XNU_NATIVE_LEGACY_DISPLAY=n
+CONFIG_XNU_NATIVE_MOBILE_DISPLAY=n
+CONFIG_XNU_ARMVIRT_PLATFORM=n
+# OPPO Pad 6 stubs for sheng bring-up hooks + optional read-only UFS probe.
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/opd2601-stubs/libOpd2601Stubs.a"
+CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y
+# Stage-1: no native UFS storage, no persistent Data overlay, no Adreno GPU.
+# CONFIG_XNU_NATIVE_UFS is not set
+# CONFIG_XNU_SOURCE_STORAGE is not set
+# CONFIG_XNU_NATIVE_RAM_BLOCK is not set
+# CONFIG_XNU_NATIVE_ADRENO is not set

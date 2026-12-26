@@ -1,0 +1,8 @@
+# Required proprietary inputs: relative path | source | SHA-256 | consumer
+# Never commit Apple IPSW contents, kernelcache, trust caches, or OPPO firmware binaries.
+# 1. iPadOS 27.0.1 IPSW (iPad17,1/2/3/4 27.0.1 24A446): pulled on demand by UniXNU ipsw step;
+#    kernelcache SHA-256 pinned by profiles/os/ipados-27.0.1-24A446/profile.toml.
+# 2. Stock OPPO Pad 6 boot.img from your exact OTA build: host-only input for LK header/loadaddr
+#    reference and one-shot boot testing; never redistribute.
+# 3. Live FDT (/sys/firmware/fdt) from your own OPPO Pad 6 OPD2601: host-only input for
+#    scripts/apply-board-fdt.py; SHA-256 recorded in dts/opd2601.dts comment.

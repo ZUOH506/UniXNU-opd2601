@@ -1,0 +1,5 @@
+# MT6991 SoC series. platform-power-hook.patch only adds a call guarded by
+# `#if defined(XNU_SHENG_PMGR) && XNU_SHENG_PMGR`; MT6991 never defines XNU_SHENG_PMGR,
+# so it emits no power-domain code. Its presence supplies the bsd_init.c context of
+# the framework's zzz-boot-progress.patch (os:patches/xnu/series).
+platform-power-hook.patch

@@ -1,0 +1,6 @@
+# MediaTek MT6991 (Dimensity 9500s / 9400 family) shared layer lives inside this repository
+# so a device build does not depend on an extra authenticated feed.
+[[source]]
+name = "mt6991"
+kind = "soc"
+local = "soc/mt6991"
