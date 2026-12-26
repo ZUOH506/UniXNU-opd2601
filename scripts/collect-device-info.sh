@@ -45,8 +45,28 @@ if len(data) < 40 or data[:4] != b'\xd0\x0d\xfe\xed':
 print(f'Saved {p} ({len(data)} bytes, valid FDT header)')
 PY
 
+echo "Collecting read-only GPU / GPU-SMMU / GPUEB inventory (no MMIO touches, no blobs pulled)..."
+GPU_DIR="$OUT/gpu"
+mkdir -p "$GPU_DIR"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ -f "$OUT/live-fdt.bin" ]; then
+  python3 "$SCRIPT_DIR/inspect-gpu-fdt.py" --json "$GPU_DIR/fdt-gpu-summary.json" \
+    "$OUT/live-fdt.bin" > "$GPU_DIR/fdt-gpu-summary.txt" 2>&1 || true
+fi
+
+grep -iE 'gpu|vulkan|opengl|opengles|chipname|soc\.model' "$OUT/getprop.txt" > "$GPU_DIR/getprop-gpu.txt" 2>/dev/null || true
+adb shell cat /proc/modules > "$GPU_DIR/proc-modules.txt" 2>&1 || true
+adb shell 'ls -la /sys/module/mali_kbase/parameters/ 2>/dev/null; for f in /sys/module/mali_kbase/parameters/*; do echo "== $f"; cat "$f" 2>/dev/null; done' > "$GPU_DIR/kbase-parameters.txt" 2>&1 || true
+adb shell su -c 'for f in /sys/module/mali_kbase/parameters/*; do echo "== $f"; cat "$f" 2>/dev/null; done' > "$GPU_DIR/kbase-parameters-root.txt" 2>&1 || true
+adb shell 'for d in /sys/class/devfreq/*; do echo "== $d"; for f in name governor cur_freq available_frequencies available_governors; do if [ -r "$d/$f" ]; then echo "$f=$(cat "$d/$f")"; fi; done; done' > "$GPU_DIR/devfreq.txt" 2>&1 || true
+adb shell 'for p in /sys/bus/platform/devices/48000000* /sys/bus/platform/devices/*mali* /sys/bus/platform/devices/*gpueb*; do if [ -d "$p" ]; then echo "== $p"; cat "$p/uevent" "$p/modalias" "$p/power/runtime_status" 2>/dev/null; fi; done' > "$GPU_DIR/platform-gpu.txt" 2>&1 || true
+adb shell 'ls -la /vendor/lib64/hw/ /odm/lib64/hw/ 2>/dev/null | grep -iE "vulkan|mali|gpu"; ls /vendor/firmware/ /odm/firmware/ 2>/dev/null | grep -iE "mali|gpu|gpueb|mfg|csf"' > "$GPU_DIR/vendor-blob-paths.txt" 2>&1 || true
+
 echo
 echo "Next steps (host):"
 echo "  1. Confirm getprop shows ro.product.model = OPD2601 (or your exact Pad 6 variant)."
 echo "  2. Obtain stock boot.img matching the device's exact build fingerprint from its official OTA package."
 echo "  3. Run: python3 scripts/apply-board-fdt.py --fdt $OUT/live-fdt.bin --stock-boot stock-boot.img --uefi-dir ../uefi-workspace"
+echo "  4. GPU reference check (offline): python3 scripts/check-gpu-hardware.py --live-fdt $OUT/live-fdt.bin"
+echo "  5. See docs/GPU-G925.zh-CN.md before sharing $GPU_DIR/ or pursuing a G925 kernel driver."

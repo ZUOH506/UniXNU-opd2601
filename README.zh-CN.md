@@ -5,7 +5,7 @@
 ## 与小米 Pad 6S Pro 的核心差异
 
 - **CPU 平台换了厂商**：SM8550（Adreno 740、DPU）→ MT6991Z（1× Cortex-X925 + 3× Cortex-X4 + 4× Cortex-A720，GICv3 `0x0c400000`，13 MHz 架构定时器，PSCI `smc`）。
-- **GPU 完全不同**：OPPO Pad 6 的 **Arm Immortalis-G925 MC12** 没有 UniXNU Metal 驱动，因此本仓库**移除了 `Adreno740`、`NativeMetal`、`ShengUfs`**，第一阶段只做 **GOP 物理显存 + XNU 文字控制台（`-uketextconsole`）**。
+- **GPU 完全不同**：OPPO Pad 6 的 **Arm Immortalis-G925 MC12** 没有现成 XNU Metal 驱动，因此本仓库**移除了 `Adreno740`、`NativeMetal`、`ShengUfs`**，第一阶段只做 **GOP 物理显存 + XNU 文字控制台（`-uketextconsole`）**。G925 的官方寄存器/SMMUv3/GPUEB 参数、为什么不能用 Adreno 驱动硬凑，以及基于 XNU CSF 驱动 + Mesa PanVK 的自研路线与只读采集工具，见 **[docs/GPU-G925.zh-CN.md](docs/GPU-G925.zh-CN.md)**。
 - **启动链不同**：MTK LK 需要 boot v4 + **legacy LZ4** 压缩 + 自定义 Shim（见姊妹仓库 `uefi-opd2601`），不能使用通用 gzip `bootimg` 直接刷。
 
 ## 已完成（主机验证通过）

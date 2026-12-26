@@ -9,7 +9,7 @@ Format-2 UniXNU device repository for **OPPO Pad 6 (OPD2601, MediaTek MT6991Z / 
 ## Status (honest boundary)
 
 - **Done and host-verified**: Format-2 configuration, embedded MT6991 SoC layer (CPU `0x0..0x700`, GICv3, 13 MHz timer, PSCI SMC, UART0), 78-patch XNU series verified with `git apply` on `xnu` commit `ac9718fb1af618d5ce8678d0dc6e8a58f252216f`, fail-closed FDT memory-window tooling, read-only UFSHCI register probe (opt-in only), CI workflows, and 13-area `porting.toml` (passes framework `porting-record.py check`).
-- **Not yet done**: real OPPO Pad 6 device boot, SMP validation, native GPU/Metal (Immortalis-G925 has no Metal driver), native UFS storage/root, touch, Wi-Fi, audio, charging.
+- **Not yet done**: real OPPO Pad 6 device boot, SMP validation, native GPU/Metal (Immortalis-G925 has no XNU Metal driver — see the hardware facts, disabled reference nodes and PanVK/CSF roadmap in [docs/GPU-G925.md](docs/GPU-G925.md)), native UFS storage/root, touch, Wi-Fi, audio, charging.
 
 Read **[README.zh-CN.md](README.zh-CN.md)** and **[docs/PORTING.zh-CN.md](docs/PORTING.zh-CN.md)** before doing anything with a real tablet.
 

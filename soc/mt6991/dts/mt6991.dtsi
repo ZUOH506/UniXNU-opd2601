@@ -135,4 +135,76 @@
 		reg = <0x0 0x1c010000 0x0 0x1000>;
 		status = "okay";
 	};
+
+	/*
+	 * Arm Immortalis-G925 MC12 (5th-gen CSF GPU, Panfrost architecture v13)
+	 * subsystem reference inventory. Source: OPPO official mt6991.dts @
+	 * ee089cfc417fe13070b7038db9b93353b261471b (mali@48000000, gpupdma,
+	 * gpueb, gpu_smmu).
+	 *
+	 * EVERY node below is deliberately BOTH status = "disabled" AND without
+	 * unixnu,adt-name: devicetree.py therefore never exports them to the XNU
+	 * ADT arm-io bus and never alters the arm-io MMIO window.
+	 *
+	 * Safety: do NOT enable these nodes and do NOT read 0x48000000 while the
+	 * GPU power domain is off. On MT6991 power-on/DVFS depends on the GPUEB
+	 * mailbox MCU firmware and dual VGPU/VSTACK buck rails, DMA translation
+	 * uses a dedicated SMMUv3 (not the SMMUv2 used by UniXNU ArmSmmu4K), and
+	 * the GPU is non-coherent (system-coherency = <0>). Accessing a gated GPU
+	 * register window on ARM64 raises SError and panics the kernel.
+	 */
+	gpu: gpu@48000000 {
+		compatible = "mediatek,mali", "arm,mali-valhall";
+		reg = <0x0 0x48000000 0x0 0x480000>;
+		interrupt-parent = <&gic>;
+		interrupts = <0 606 4 0>, <0 605 4 0>, <0 604 4 0>,
+			     <0 607 4 0>, <0 608 4 0>, <0 612 4 0>;
+		interrupt-names = "JOB", "MMU", "GPU", "EVENT", "PWR", "GPUEB_MBOX1";
+		system-coherency = <0>;
+		status = "disabled";
+	};
+
+	gpu_smmu: iommu@48600000 {
+		compatible = "arm,smmu-v3", "mtk,smmu-v700", "mediatek,mt6991-gpu-smmu";
+		reg = <0x0 0x48600000 0x0 0x1e0000>, <0x0 0x487e0000 0x0 0x10000>;
+		#iommu-cells = <1>;
+		dma-coherent;
+		interrupt-parent = <&gic>;
+		interrupts = <0 616 4 0>;
+		interrupt-names = "combined";
+		status = "disabled";
+	};
+
+	gpupdma: gpupdma@48540000 {
+		compatible = "mediatek,gpupdma";
+		reg = <0x0 0x48540000 0x0 0x2000>,
+		      <0x0 0x4b800704 0x0 0x4>,
+		      <0x0 0x13f840 0x0 0x28>;
+		status = "disabled";
+	};
+
+	/* gpueb is a mailbox-controlled MCU, not a standalone Mali register block.
+	 * reg[6] (0x4b170008) is the dummy mbox0_init slot from official DTS.
+	 * Vendor DTS quirk: SPI 608 is listed both here ("mbox0") and as Mali's
+	 * "PWR" interrupt; treat this overlap as unresolved and never let two
+	 * drivers claim the same IRQ line blindly. */
+	gpueb: gpueb@4b000000 {
+		compatible = "mediatek,gpueb";
+		reg = <0x0 0x4b000000 0x0 0xa0000>,
+		      <0x0 0x4b09fd00 0x0 0x80>,
+		      <0x0 0x4b140100 0x0 0x200>,
+		      <0x0 0x4b120000 0x0 0x100>,
+		      <0x0 0x4b130000 0x0 0x200>,
+		      <0x0 0x4b09fd80 0x0 0x280>,
+		      <0x0 0x4b170008 0x0 0x4>,
+		      <0x0 0x4b170004 0x0 0x4>,
+		      <0x0 0x4b170074 0x0 0x4>,
+		      <0x0 0x4b170000 0x0 0x4>,
+		      <0x0 0x4b170078 0x0 0x4>,
+		      <0x0 0x4b800504 0x0 0x4>;
+		interrupt-parent = <&gic>;
+		interrupts = <0 608 4 0>;
+		interrupt-names = "mbox0";
+		status = "disabled";
+	};
 };

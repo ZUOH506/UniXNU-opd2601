@@ -15,6 +15,9 @@ __pycache__/
 *.dtb
 *.fd
 *.bin
+evidence/
+*.so
+*.ko
 !package/.gitkeep
 *.cms
 opd2601-evidence-*/
