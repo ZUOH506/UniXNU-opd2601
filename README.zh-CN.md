@@ -54,42 +54,6 @@ cd /path/to/UniXNU
   --uefi /path/to/uefi-workspace --edk2 /path/to/uefi-workspace/Mu_Basecore \
   --unique-chip-id <HEX> --kernelcache /path/to/kernelcache \
   kernel package payload firmware
-```bash
-# 1. 主机静态检查与单元测试
-python3 scripts/check-board-inputs.py
-python3 tests/test_board_fdt.py -v
-
-# 2. 只读采集真机信息（USB 调试连接后）
-bash scripts/collect-device-info.sh evidence
-
-# 3. 计算并写入内存窗口（先 dry-run，再去掉最后一步的 --write 或加 --write）
-python3 scripts/apply-board-fdt.py --fdt evidence/live-fdt.bin --stock-boot stock-boot.img   --uefi-dir ../uefi-workspace --write
-```bash
-# 1. 主机静态检查与单元测试（不需要真机）
-python3 scripts/check-board-inputs.py
-python3 tests/test_board_fdt.py -v
-python3 /path/to/UniXNU/scripts/porting-record.py check --device "$PWD"
-
-# 2. 只读采集真机信息（USB 调试连接后）
-bash scripts/collect-device-info.sh evidence
-
-# 3. 准备 UEFI 工作区（在姊妹仓库 uefi-opd2601 下执行）
-# (cd ../uefi-opd2601 && scripts/prepare-workspace.sh --dir "$PWD/work/uefi")
-
-# 4. 根据真机实时 FDT 写入并复核内存窗口（会同步 UEFI 三处 arena 文件）
-python3 scripts/apply-board-fdt.py --fdt evidence/live-fdt.bin --stock-boot stock-boot.img \
-  --uefi-dir /path/to/uefi-workspace --write
-python3 scripts/apply-board-fdt.py --fdt evidence/live-fdt.bin --stock-boot stock-boot.img \
-  --uefi-dir /path/to/uefi-workspace --check
-
-# 5. 构建与打包（绝不刷机）：可用 uefi-opd2601/scripts/build-all.sh，或手动调用框架
-#    框架 cmd_build 内部固定按 kernel -> package -> payload -> firmware 执行。
-cd /path/to/UniXNU
-./unixnu defconfig opd2601_bootstrap_defconfig -D /path/to/UniXNU-opd2601
-./unixnu build -D /path/to/UniXNU-opd2601 \
-  --uefi /path/to/uefi-workspace --edk2 /path/to/uefi-workspace/Mu_Basecore \
-  --unique-chip-id <HEX> --kernelcache /path/to/kernelcache \
-  kernel package payload firmware
 ```
 
 详细步骤、编译方法和刷机红线见 **[docs/PORTING.zh-CN.md](docs/PORTING.zh-CN.md)**。
