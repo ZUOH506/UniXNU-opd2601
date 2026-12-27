@@ -208,6 +208,7 @@ inputs = [
 ]
 configuration = [
     "Opd2601Stubs.c provides no-op board hooks and Opd2601UfsProbe.c implements a strictly read-only UFS register probe gated behind kernel arg opd2601-ufs-probe=1 (default off, zero MMIO writes).",
+    "Opd2601Stubs.c also defines no-op native_source_storage_start(): static ld64 kernel links do not leave weak_import hooks undefined, and stage 1 intentionally leaves CONFIG_XNU_SOURCE_STORAGE unset.",
     "scripts/build-opd2601-stubs.py reuses XNU build compile records (Apple clang, arm64e, -mgeneral-regs-only) to compile and archive libOpd2601Stubs.a.",
 ]
 procedure = [

@@ -55,3 +55,12 @@ unsigned native_ufs_store_gpt_check(void)
 {
     return 0;
 }
+
+/*
+ * bsd_init.c references native_source_storage_start() via weak_import, but static
+ * ld64 kernel links still require weak-imported symbols to resolve. Stage 1 leaves
+ * CONFIG_XNU_SOURCE_STORAGE unset, so provide an intentional no-op definition.
+ */
+void native_source_storage_start(void)
+{
+}
