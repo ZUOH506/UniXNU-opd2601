@@ -67,7 +67,9 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ env.UNIXNU_TOOLCHAIN }}
-          key: opd2601-linux-tc-v4-ptrauth4-${{ hashFiles('framework/scripts/linux/setup-toolchain.py', 'framework/scripts/linux/llvm-xnu-builtin-type.patch', 'device/patches/llvm/**', 'device/patches/framework/linux-arm64e-build.patch') }}
+          key: opd2601-linux-tc-v4-ptrauth4-${{ hashFiles('framework/scripts/linux/setup-toolchain.py', 'framework/scripts/linux/llvm-xnu-builtin-type.patch', 'device/patches/llvm/**') }}
+          restore-keys: |
+            opd2601-linux-tc-v4-ptrauth4-
 
       - name: Build patched Linux XNU toolchain (clang with 4-arg ptrauth)
         env:

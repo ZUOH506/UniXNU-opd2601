@@ -184,7 +184,7 @@ index 527cd55..13fefb0 100644
      ipsw = tool('ipsw', 'the ipsw tool fetches the AEA key (brew install blacktop/tap/ipsw)')
      log(f'ipsw: fetching the AEA key of {path.name}')
 diff --git a/scripts/unixnu/kernel.py b/scripts/unixnu/kernel.py
-index 08f85a8..0b81b88 100644
+index 08f85a8..522a230 100644
 --- a/scripts/unixnu/kernel.py
 +++ b/scripts/unixnu/kernel.py
 @@ -79,8 +79,12 @@ def toolchain_path(path=None):
@@ -202,7 +202,7 @@ index 08f85a8..0b81b88 100644
      CCC_OVERRIDE_OPTIONS (read by the clang driver itself, so also by the archive builders that replay xnu's
      compile records) turns off two warnings that upstream clang has and Apple clang does not; the builders compile
      with -Werror.
-@@ -92,14 +96,24 @@ def linux_env(ctx):
+@@ -92,14 +96,26 @@ def linux_env(ctx):
          if not path.exists():
              raise Error(f'{path} missing; run "sudo scripts/linux/setup-toolchain.py {toolchain}"')
      fakeroot = ctx.tree / '.cache/fakeroot'
@@ -213,7 +213,9 @@ index 08f85a8..0b81b88 100644
 +    extra = ('-mllvm -disable-atexit-based-global-dtor-lowering '
 +             '-D__ARM_ARCH_8_2__=1 -D__ARM_ARCH_8_3__=1 -D__ARM_ARCH_8_4__=1 -D__ARM_ARCH_8_5__=1')
 +    if arch == 'arm64e':
-+        extra = '-fptrauth-function-pointer-type-discrimination ' + extra
++        # Upstream clang's arm64e default CPU (apple-a12) lacks +dit/+bti, so cswitch.s
++        # (mrs/msr DIT) fails to assemble; enable just those two features without touching crypto.
++        extra = '-fptrauth-function-pointer-type-discrimination -mcpu=apple-a12+dit+bti ' + extra
      return {'PATH': os.pathsep.join([str(clt / 'bin'), str(toolchain / 'bin'), os.environ.get('PATH', '')]),
              'LC_ALL': 'C', 'CLT_PREFIX': str(clt), 'XCTOOLCHAIN_PREFIX': str(xctoolchain),
 +            'PLATFORM': 'iPhoneOS', 'HOST_CC': str(clt / 'bin/xnu-host-cc'),

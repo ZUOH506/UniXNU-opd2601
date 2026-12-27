@@ -66,7 +66,8 @@ jobs:
           from unixnu.config import Context
           from unixnu import kernel, patches
           ctx = Context(parser().parse_args(['status']))
-          board = tomllib.loads(open(os.path.join(os.environ['UNIXNU_DEVICE'], 'board.toml'), 'rb').read())
+          with open(os.path.join(os.environ['UNIXNU_DEVICE'], 'board.toml'), 'rb') as fh:
+              board = tomllib.load(fh)
           archives = kernel.archive_plan(ctx)
           print('archive plan:', archives)
           for p in patches.plan(ctx, {}):
@@ -98,17 +99,29 @@ jobs:
           dest.mkdir(exist_ok=True)
           logs = list(Path('framework/out').rglob('logs/*.log')) if Path('framework/out').is_dir() else []
           lines = []
-          for f in sorted(logs):
-              raw = f.read_bytes()
+          seen = set()
+          for f in sorted(set(logs)):
+              raw = f.read_bytes()[-2_000_000:]
               if b'\0' in raw:
                   continue
               text = raw.decode('utf-8', 'replace')
               text = re.sub(r'https?://[^\s"\']*[?&](?:token|sig|signature|key|X-Amz-Signature)=[^\s"\']*',
                             '***', text, flags=re.I)
-              out = dest / f.name
+              rel = '__'.join(f.parts[-3:])
+              if rel in seen:
+                  continue
+              seen.add(rel)
+              out = dest / rel
               out.write_text(text)
-              lines.append(f'{hashlib.sha256(text.encode()).hexdigest()}  {f.name}')
+              lines.append(f'{hashlib.sha256(text.encode()).hexdigest()}  {rel}')
           (dest / 'SHA256SUMS.txt').write_text('\n'.join(lines) + '\n')
+          roots = [p for p in Path('framework/out').rglob('logs') if p.is_dir()]
+          names = ('kernel-bootstrap.log', 'kernel.log', 'prelink.log')
+          tails = [r / name for r in roots for name in names if (r / name).is_file()]
+          tails += list(Path('framework/out').rglob('archive-*.log'))[:20]
+          for h in tails:
+              print(f'===== {h} (last 100 lines) =====')
+              print('\n'.join(h.read_text(errors='replace').splitlines()[-100:]))
           PY
 
       - name: Upload build logs (never kernels/IPSWs)

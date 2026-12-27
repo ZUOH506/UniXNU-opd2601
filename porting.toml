@@ -42,6 +42,7 @@ findings = [
     "CI host-check now runs scripts/check-gpu-hardware.py and tests/test_gpu_hardware.py alongside the existing board checks; .gitignore now ignores evidence/, *.so and *.ko so device evidence and proprietary GPU blobs are never committed.",
     "board.toml kernel.archives uses non-LTO build-fileset-release-reference.py so Linux cctools-port (--disable-lto-support) can produce mach.release.bcm2837.unstripped.noctf.",
     "Added manual linux-kernel-build.yml workflow (ABI-correct LLVM 4-arg __ptrauth clang, pinned actions/cache SHA 0057852bfaa89a56745cba8c7296529d2fc39830, Darwin sysctl shim, strict-loader kernel.macho verification, logs+SHA256-only upload); macOS kernel-build.yml now also verifies kernel.macho with strict loader rules.",
+    "Linux toolchain cache key now hashes only toolchain-defining inputs (setup-toolchain.py, builtin-type patch and device LLVM patches) with prefix restore-keys so linux-arm64e-build.patch edits reuse LLVM; macOS kernel-build.yml fixed tomllib.load usage and prints bounded log tails (last 2 MB per log).",
 ]
 completion = [
     "Configuration resolves to MT6991 SoC source, opd2601 device overlay and ipados-27.0.1-24A446 profile; archive_plan and patches.plan resolve without missing sources.",
@@ -85,7 +86,7 @@ findings = [
     "Firmware preflight script prepare-uefi-payload.py runs with cwd=ctx.tree and finds ctx.work/payload/payload.img, validating FAT signature and max size before copying to $UNIXNU_UEFI/out/opd2601-payload.img.",
     "Direct edk2 build via firmware.py needs ENABLE_SECUREBOOT=\"0\" in board.toml [firmware.defines] because stuart normally injects it.",
     "Full EDK II CLANGPDB build linked a 64 MiB SILICIUM_UEFI.fd (0x4000000 bytes, _FVH at 0x0) on Linux with BaseTools and Mu_Basecore mipisyst/libspdm submodules initialized (AutoGen error 000E otherwise).",
-    "patches/framework/linux-arm64e-build.patch makes Linux kernel.py linux_env target the profile arch/iOS version (arm64e-apple-ios27.0 with -fptrauth-function-pointer-type-discrimination) and links host SETUP tools with libstdc++ -L path.",
+    "patches/framework/linux-arm64e-build.patch makes Linux kernel.py linux_env target the profile arch/iOS version (arm64e-apple-ios27.0 with -fptrauth-function-pointer-type-discrimination, -mcpu=apple-a12+dit+bti and __ARM_ARCH_8_2__..8_5__ for CAS/DIT/BTI) and links host SETUP tools with libstdc++ -L path.",
 ]
 completion = [
     "Firmware overlay C sources pass -Werror syntax checks against real Mu/Silicium headers and overlay static checks; firmware preflight tested end-to-end on host with a synthetic 64 MiB FAT image.",
@@ -506,7 +507,7 @@ findings = [
 ]
 completion = [
     "pack_boot.py unit tests pass including 64 MiB synthetic FD LZ4 roundtrip and shim 4096-byte layout; firmware preflight tested with a 64 MiB FAT image.",
-    "8 fileset stamp/strict-loader unit tests pass; prepare-linux-framework.py verified idempotent on clean framework 5dc00d2.",
+    "8 fileset stamp/strict-loader unit tests pass; prepare-linux-framework.py verified idempotent on clean framework 5dc00d2. Linux cross C compile passed 529 corecrypto sources with 0 failures; cswitch.s DIT failure traced to missing +dit target feature and fixed via -mcpu=apple-a12+dit+bti.",
 ]
 limits = [
     "ABI-correct prelinked kernel.macho and a payload-preflighted bootable FD are not yet produced. Host FD linked so far used a synthetic FAT and --skip-preflight. Local Linux smoke kernel (3-arg ptrauth fallback) must never be booted on hardware.",

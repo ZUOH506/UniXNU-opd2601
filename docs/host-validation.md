@@ -103,7 +103,7 @@
 1. **完整 EDK II `CLANGPDB` 编译与链接（已通过，但产物不可刷机）**：
    - 准备：`uefi-opd2601/scripts/prepare-workspace.sh` 已在嵌套子模块列表中加入 `mipisyst` 和 `libspdm`（否则 `MdePkg.dec`/`SecurityPkg.dec` 的无条件 `[Includes]` 让 AutoGen 报 `error 000E`）；`tools/verify_mu_patches.py` 输出 `PASS`。
    - 在独立 UEFI 工作区构建 BaseTools，放入一个 64 MiB 的合成 FAT（内仅放一个测试说明文本 `README.TXT`）作为 `out/opd2601-payload.img`，并临时绕过 preflight（`--skip-preflight`），通过框架 `firmware.build` 执行 `build -p Platforms/OPPO/opd2601Pkg/opd2601.dsc -a AARCH64 -t CLANGPDB`。
-   - 结果：**exit 0**，生成 `SILICIUM_UEFI.fd` 恰好 **67,108,864（`0x4000000`）字节**，`0x0` 处为 `_FVH`（`FVMAIN_COMPACT`），仅一条上游库类声明 warning（`ArmPsciResetSystemLib.inf`）。
+   - 结果：**exit 0**，生成 `SILICIUM_UEFI.fd` 恰好 **67,108,864（`0x4000000`）字节**，FV 头位于偏移 `0x0`（`_FVH` 签名在 `0x28`，`FVMAIN_COMPACT`），仅一条上游库类声明 warning（`ArmPsciResetSystemLib.inf`）。
    - 反向验证 fail-closed：正常运行 `scripts/prepare-uefi-payload.py` 时，因仓库 `memory@0` 为 `status="disabled"` 而正确报错退出（exit 1）。因此上述临时 FD **不含真机内存布局、不含真 `kernel.macho`，不是可引导固件**。
 2. **Linux arm64e 交叉工具链与 XNU 编译推进**：
    - 使用钉住 LLVM `58c46bae21181fb4240cf964461bea738d96d50e` + `llvm-xnu-builtin-type.patch` 构建的 Linux 交叉工具链（`cctools-port` `1030.6.3-ld64-956.6`、`mig`、`iig`、`lzfse`）。
