@@ -571,6 +571,7 @@ findings = [
     "RamoopsSerialPortLib in companion UEFI overlay writes only to a private 64 KiB RAM ring buffer and never to hardcoded physical pstore addresses; therefore stage-1 visible diagnostics are UEFI GOP screen + XNU -uketextconsole text, not external UART logs.",
     "scripts/apply-board-fdt.py --check crashed on tuple unpack of collect_blocked triples during first end-to-end test; fixed to unpack (_label, bb, bs) and covered by new regression unit test.",
     "Read-only collection now captures the live FDT GPU node summary (inspect-gpu-fdt.py), kbase module parameters, devfreq state, platform runtime status and vendor Vulkan/firmware filenames (never blobs); check-gpu-hardware.py adds offline GPU parameter and ADT-export checks.",
+    "collect-device-info.sh now also captures read-only GPU bring-up diagnostics into <out>/gpu/ (gpu-bringup-plan.json/.txt from plan-gpu-bringup.py, proc-interrupts.txt for SPI 608/616 ownership, regulator-summary.txt for VGPU/VSTACK rail confirmation, clk-summary.txt and dmesg-gpu.txt); it remains cat/dmesg-only with no partition writes or MMIO access.",
 ]
 completion = [
     "Host checks scripts/check-board-inputs.py, 4 device unit tests, 8 UEFI unit tests, overlay static checks and 9/9 C file -Werror checks all pass.",
