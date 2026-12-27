@@ -59,19 +59,16 @@ jobs:
           test "$(git rev-parse HEAD)" = "$FRAMEWORK_REVISION"
           git apply ../device/patches/framework/prepare-xnu-source.patch
           ./unixnu defconfig "$DEFCONFIG" -D "$UNIXNU_DEVICE"
-          python3 - "$UNIXNU_DEVICE" <<'PY'
-          import os, sys, tomllib
-          sys.path.insert(0, 'scripts')
-          from unixnu.cli import parser
-          from unixnu.config import Context
-          from unixnu import kernel, patches
-          ctx = Context(parser().parse_args(['status']))
-          with open(os.path.join(os.environ['UNIXNU_DEVICE'], 'board.toml'), 'rb') as fh:
-              board = tomllib.load(fh)
-          archives = kernel.archive_plan(ctx)
-          print('archive plan:', archives)
-          for p in patches.plan(ctx, {}):
-              print('patch:', p.name)
+          ./unixnu status --json -D "$UNIXNU_DEVICE" > "$RUNNER_TEMP/status.json"
+          python3 - <<'PY'
+          import json, os
+          data = json.load(open(os.path.join(os.environ['RUNNER_TEMP'], 'status.json')))
+          components = [c['id'] for c in data.get('components', [])]
+          patches = data.get('patch_order', [])
+          print('selected components:', components)
+          print('patch count:', len(patches))
+          assert 'ArmDTPlatform' in components and 'ArmCpu' in components, components
+          assert patches, 'patch plan is empty'
           PY
 
       - name: Build arm64e kernel
