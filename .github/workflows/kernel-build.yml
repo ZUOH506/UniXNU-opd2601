@@ -75,7 +75,18 @@ jobs:
         working-directory: framework
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: ./unixnu build kernel -D "$UNIXNU_DEVICE"
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('scripts/build-fileset-release-reference.py')
+          text = path.read_text()
+          old = "r'^\\s+\"(_(?:native_[a-z0-9_]+|boot_log_rounds|boot_cache_input_capture))\"'"
+          new = "r'^\\s+\"(_(?:native_[a-z0-9_]+|opd2601_[a-z0-9_]+|boot_log_rounds|boot_cache_input_capture))\"'"
+          assert old in text, 'snapshot stub pattern not found in pinned framework'
+          path.write_text(text.replace(old, new, 1))
+          print('widened snapshot native-stub pattern to cover opd2601_* hooks')
+          PY
+          ./unixnu build kernel -D "$UNIXNU_DEVICE"
 
       - name: Normalize and verify DarwinBoot fileset cpusubtype
         if: success()

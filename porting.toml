@@ -44,6 +44,7 @@ findings = [
     "Added manual linux-kernel-build.yml workflow (ABI-correct LLVM 4-arg __ptrauth clang, pinned actions/cache SHA 0057852bfaa89a56745cba8c7296529d2fc39830, Darwin sysctl shim, strict-loader kernel.macho verification, logs+SHA256-only upload); macOS kernel-build.yml now also verifies kernel.macho with strict loader rules.",
     "Linux toolchain cache key now hashes only toolchain-defining inputs (setup-toolchain.py, builtin-type patch and device LLVM patches) with prefix restore-keys so linux-arm64e-build.patch edits reuse LLVM; macOS kernel-build.yml fixed tomllib.load usage and prints bounded log tails (last 2 MB per log).",
     "macOS kernel-build.yml preflight now uses ./unixnu status --json -D <device> (which resolves component specs and patch_order through feeds/components/patches) and asserts ArmDTPlatform/ArmCpu are selected and patch plan is non-empty; native_source_storage_start no-op added for static ld64 weak_import resolution.",
+    "macOS kernel-build.yml also widens build-fileset-release-reference.py native-stub regex to include opd2601_* before building, matching the Linux framework patch so snapshot reference links do not leave opd2601_ufs_probe_boot unresolved.",
 ]
 completion = [
     "Configuration resolves to MT6991 SoC source, opd2601 device overlay and ipados-27.0.1-24A446 profile; archive_plan and patches.plan resolve without missing sources.",
