@@ -46,6 +46,7 @@ findings = [
     "macOS kernel-build.yml preflight now uses ./unixnu status --json -D <device> (which resolves component specs and patch_order through feeds/components/patches) and asserts ArmDTPlatform/ArmCpu are selected and patch plan is non-empty; native_source_storage_start no-op added for static ld64 weak_import resolution.",
     "macOS kernel-build.yml also widens build-fileset-release-reference.py native-stub regex to include opd2601_* before building, matching the Linux framework patch so snapshot reference links do not leave opd2601_ufs_probe_boot unresolved.",
     "macOS kernel-build.yml log collection now also gathers snapshot-build.log and prints the newest snapshot-build.log undefined-symbol lines and tail, because archive-07 logs alone only report exit code 2.",
+    "host-check.yml now also runs python3 tests/test_gpu_bringup.py -v alongside existing static and GPU tests so the offline GPU bring-up planner and safety state machine are verified on every push.",
 ]
 completion = [
     "Configuration resolves to MT6991 SoC source, opd2601 device overlay and ipados-27.0.1-24A446 profile; archive_plan and patches.plan resolve without missing sources.",
@@ -178,6 +179,7 @@ findings = [
     "MemoryInitPei sorts mMap in place and dead-loops on overlaps at or above PcdSystemMemoryBase (0x80000000): UEFI PlatformLib MapMmioRange therefore refuses non-4K-aligned or overlapping MMIO ranges.",
     "collect-device-info.sh additionally writes read-only GPU diagnostics under <out>/gpu/, and tests/test_gpu_hardware.py adds ADT isolation coverage; DRAM window selection and fail-closed memory@0 behavior are unchanged.",
     "tests/test_fileset_stamp.py (covered by shared tests/** path) adds host-only kernel Mach-O loader checks and does not touch DRAM window logic or the disabled memory@0 placeholder.",
+    "Under shared tests/** and collect-device-info.sh ownership: new test_gpu_bringup.py (10 tests) and collect-device-info.sh GPU runtime additions (proc-interrupts/regulator-summary/clk-summary/dmesg) are read-only host checks and do not alter memory@0 status=disabled or DRAM window planning; the GPU model explicitly documents non-coherent Mali DMA cache maintenance and SMMUv3 SID isolation requirements for future DMA drivers.",
 ]
 completion = [
     "Host unit tests (4 tests including end-to-end temp-repo CLI --write/--check) and synthetic FDT -> board dts/board.toml -> firmware preflight -> framework devicetree.generate ADT chain passed.",
@@ -322,7 +324,10 @@ paths = [
     "scripts/collect-device-info.sh",
     "scripts/check-gpu-hardware.py",
     "scripts/inspect-gpu-fdt.py",
+    "scripts/plan-gpu-bringup.py",
+    "scripts/gpu_bringup_model.py",
     "tests/test_gpu_hardware.py",
+    "tests/test_gpu_bringup.py",
     "docs/GPU-G925.zh-CN.md",
     "docs/GPU-G925.md",
 ]
@@ -341,15 +346,21 @@ procedure = [
     "Run python3 scripts/check-gpu-hardware.py offline to verify official reg/IRQ facts, disabled/non-ADT invariants and absence of Adreno/SMMUv2 components in board.toml.",
     "On a live Android OPD2601 over ADB (read-only, no flashing), run bash scripts/collect-device-info.sh and inspect <out>/gpu/fdt-gpu-summary.json and vendor-blob-paths.txt.",
     "Cross-check a dumped live FDT offline with python3 scripts/check-gpu-hardware.py --live-fdt <live-fdt.bin> (add --strict-live to fail on differences).",
+    "Run python3 scripts/plan-gpu-bringup.py <live-fdt.bin> offline (or read <out>/gpu/gpu-bringup-plan.txt from collect-device-info.sh) to inspect phandle-resolved GPUEB tables, OPP dedup/monotonicity, dummy mbox0_init exclusion, SMMU interrupt-disable fault polling and vbuck blockers; after confirming VGPU/VSTACK physical regulators from regulator-summary.txt, re-run with --vbuck-map.",
 ]
 findings = [
     "Root cause is not a disabled toggle: Immortalis-G925 is an Arm 5th-gen CSF GPU (architecture v13) and has no XNU kernel driver; Adreno740/NativeMetal use Qualcomm GMU/PM4 packets and Turnip IR3 which cannot emit G925 instructions.",
     "MT6991 GPU sits behind a dedicated SMMUv3 (not the SMMUv2 model of ArmSmmu4K) and requires GPUEB firmware/mailbox + dual-buck voltage setup before MMIO; reading gated GPU registers at 0x48000000 risks an ARM64 SError panic.",
     "Adding GPU DTSI nodes as disabled without unixnu,adt-name was verified to leave the framework-generated ADT arm-io child list and ranges unchanged.",
     "GPU acceleration is absent by design in stage 1 while GOP text console path is selected.",
+    "Official mt6991.dts gpueb reg[6] (0x4b170008, reg-name mbox0_init) is explicitly documented by MediaTek as an arbitrary dummy address for mtk_mbox_probe; plan-gpu-bringup.py marks it do_not_touch_mmio and uses only named real mailbox/GPUEB windows.",
+    "GPU SMMU iommu@48600000 has interrupt-disable = <1>, so SMMU fault handling in any future driver must poll status/fault registers with timeouts rather than rely on SPI 616 IRQ; MTK MPAM cfg maps SIDs 1 and 2 to partid 5 pmg 0.",
+    "Official gpu_mali_opp has 48 opp nodes including three identical 338 MHz / 500 mV entries (opp45/46/47); planner deduplicates Hz for lookup, reports duplicate rows and checks microvolt monotonicity.",
+    "Public mt6991.dts lists MT6316 external vbuck regulators (6_vbuck1/3, 7_vbuck1, 8_vbuck1/3, 15_vbuck1/3 at 400000..1275000 uV) covering the 500000..850000 uV OPP window but does NOT bind which physical vbuck is VGPU vs VSTACK; planner emits vgpu_vstack_regulator_mapping_unresolved unless --vbuck-map is confirmed and cross-checked against FDT regulator bounds.",
+    "BringupStateMachine host model (mock backend only, zero real MMIO) enforces zero Mali 0x48000000 access before rails + GHPM + GPUEB boot ACK + SMMUv3 SID attach, non-coherent cache clean/invalidate around IPIs, SPI 608 single-owner policy and sticky FAULT_LOCKED with milestone rollback (including partial GPUEB mailbox reset/masking) on timeout or out-of-order calls.",
 ]
 completion = [
-    "Source-level hardware inventory, fail-closed DTSI reference nodes, offline checker, pure-Python FDT inspector, read-only ADB GPU collection and 6 passing host unit tests (including framework ADT non-export verification).",
+    "Source-level hardware inventory, fail-closed DTSI reference nodes, offline checker, pure-Python FDT inspector, read-only ADB GPU collection, 6 original GPU unit tests plus 10 new planner/state-machine unit tests (16 GPU tests total, all passing offline).",
     "No native Metal or Vulkan acceleration is available or claimed yet; no GPU MMIO read/write or power-on sequence has been run on hardware.",
 ]
 limits = [
@@ -358,7 +369,7 @@ limits = [
     "XNU arm64e kernel and Metal plugin builds require macOS + Xcode Apple clang, and CSF bring-up requires iterative real-device testing (not performed).",
 ]
 next_action = [
-    "Collect read-only GPU evidence from a real OPD2601 (scripts/collect-device-info.sh) and verify live-FDT GPUEB/memory/interrupt facts plus /vendor GPUEB firmware and kbase module versions.",
+    "Collect read-only GPU evidence from a real OPD2601 (scripts/collect-device-info.sh) and review gpu/gpu-bringup-plan.txt, regulator-summary.txt, proc-interrupts.txt (empirical SPI 608/616 ownership) and dmesg-gpu.txt (actual GPUEB firmware name and Android boot sequence) plus /vendor blob filenames.",
     "Prototype a minimal XNU IOKit GPUEB mailbox + power-domain bring-up sequence on real hardware (never blindly read unpowered 0x48000000), then implement CSF queues, GPU MMU/SMMUv3 mapping and cache maintenance.",
     "Evaluate a kbase CSF UAPI subset in the XNU driver to pair with the public PanVK kbase CSF backend (Alhkxsj/mesa or JimVulkan/mali-panvk) before attempting a Metal frontend bridge.",
 ]
@@ -370,6 +381,9 @@ evidence = [
     { kind = "source", reference = "docs/GPU-G925.zh-CN.md", result = "Documents root-cause layers, verified official DTS parameters, PanVK kbase-CSF versus panthor UAPI tradeoffs and staged bring-up prerequisites." },
     { kind = "source", reference = "https://docs.mesa3d.org/drivers/panfrost.html", result = "Official Mesa documentation listing G925 support in Panfrost/PanVK (5th Gen v13 architecture)." },
     { kind = "source", reference = "https://github.com/Alhkxsj/mesa", result = "Public Mesa fork implementing a mali_kbase CSF backend (/dev/mali0) for PanVK on Mali-G925 and G720." },
+    { kind = "source", reference = "scripts/plan-gpu-bringup.py", result = "Offline phandle-aware FDT planner verified on dtc-compiled fixtures: extracts OPP/GPUEB/SMMU/PMA/IRQ conflicts, excludes dummy mbox0_init, cross-checks vbuck-map bounds and emits blockers with hardware_safe_to_enable_now=false." },
+    { kind = "source", reference = "scripts/gpu_bringup_model.py", result = "Host-only fail-closed bring-up state machine verified against mock backend (no hardware MMIO): enforces power/GPUEB/SMMU gating, cache maintenance order, single IRQ 608 owner and rollback-to-FAULT_LOCKED on timeout." },
+    { kind = "source", reference = "tests/test_gpu_bringup.py", result = "10 unit tests pass offline covering topology quirks, malformed tables, vbuck cross-checks, cache/doorbell order, timeout rollback and sticky FAULT_LOCKED; wired into host-check.yml." },
 ]
 
 [[area]]

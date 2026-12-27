@@ -44,6 +44,11 @@
 3. **双路电压与 OPP**：`gpufreq_wrapper` 指定 `dual-buck = <1>`（VGPU 与 VSTACK 分离）。SoC 级 `gpu_mali_opp` 最高 OPP 为 `1508000000` Hz @ `850000` uV（1.508 GHz / 0.85 V），往下有多档 26 MHz 步进频率。**电压对应的具体 PMIC 通道或外置 buck（例如其他平台 DTS 中出现的 `ext_buck_vgpu`）属于项目级配置，必须从你自己的 OPD2601 live FDT 里读取确认，绝不能照搬通用 `k62v1` BSP 的地址（如 `@55`）。**
 4. **SMMU SID**：官方 `protected-memory-allocator` 下写明普通 GPU 流量 SID=1、受保护内存（protected memory）SID=2，并带有 `mtk,smmu-dma-mode = "disable"` 子属性。
 5. **GPU 设备 ID（GPU_ID）与 CSF 固件**：同代 G925 MC12 在其他联发科平台公开资料中报告的设备 ID 为 `0xd8300015`（供参考），**OPD2601 的真实 `GPU_ID` / CSF MCU 固件文件名必须在确认安全上电流程后于真机读取/核实**，本文不把它当作已验证常量。
+6. **GPUEB `mbox0_init` 是 dummy 占位地址（不可读写）**：`gpueb@4b000000` 的 `reg[6]` 为 `0x4b170008`/`0x4`，`reg-names` 为 `mbox0_init`，官方 `mt6991.dts` 明确注释 `/* arbitrary addr to avoid error msg */`，只是喂给 Linux `mtk_mbox_probe` 的占位参数。驱动按 `reg-names` 建映射时必须把它标记为 dummy 并跳过 MMIO。真实的邮箱读写槽位在 `mbox0_base`/`set`/`clr`/`send`/`recv` 五段。
+7. **SMMUv3 关闭了硬件中断（`interrupt-disable = <1>`）**：`iommu@48600000` 带有该属性。这意味着 GPU SMMU 故障不能依赖 SPI 616 中断回调，驱动必须配置带超时的故障同步/状态轮询；同时官方 `mtk,mpam-cfg = <1 5 0>, <2 5 0>` 为 SID 1/2 配了 MPAM `partid=5, pmg=0`，而 PMA 子节点写明了 `mtk,smmu-dma-mode = "disable"` 与 `disable-init-gpu-iommu = <0>`（Android PMA 初始化会提前动 GPU IOMMU，XNU 里必须自己掌握初始化顺序，不能照搬 Android PMA 时序）。
+8. **OPP 表含重复档位**：`gpu_mali_opp` 共有 48 个 `opp` 子节点，其中 `opp45`/`opp46`/`opp47` 三档的 `opp-hz` 全部是 `338000000` Hz、`opp-microvolt` 全部为 `500000` uV。做频率→索引/电压映射时必须按频率去重或处理多表索引，规划器会自动列出重复项并检查电压随频率单调不降（`monotonic_ok`）。
+9. **公开 DTS 未指明 VGPU/VSTACK 具体对应哪几路 `mt6316` 外置 buck**：`mt6991.dts` 列出了 `mt6316@6`（`6_vbuck1`、`6_vbuck3`）、`mt6316@7`（`7_vbuck1`）、`mt6316@8`（`8_vbuck1`、`8_vbuck3`）、`mt6316@15`（`15_vbuck1`、`15_vbuck3`）等候选外置降压器，均支持 `400000..1275000` uV、默认 `regulator-always-on`，覆盖 OPP 的 `500000..850000` uV 窗口；但公开 DTS 没有把哪一路标为 VGPU、哪一路标为 VSTACK。**因此绝不能在代码里猜写 `6_vbuck1` 之类映射**：必须结合真机 `/sys/kernel/debug/regulator/regulator_summary`（看 Android 下 GPU 运行时的实际供电关系）与原理图/board 证据确认，再显式喂给工具。
+10. **GPUEB 收发 IPI 表结构不同且邮箱非一致性**：`send-table` 每行 3 个 cell（`<id, mbox, send_size>`），`recv-table` 每行 5 个 cell（`<id, mbox, recv_size, recv_opt, cb_ctx_opt>`），行数必须与 `send-name-table`/`recv-name-table` 字符串数量严格一致；`ts-mbox` 必须小于 `mbox-count`。GPUEB 共享内存表为 `MEM_ID_GPUFREQ`（16 KiB）和 `MEM_ID_LOG`（1.5 MiB）。Mali `system-coherency = <0>` 决定 IPI 载荷/共享描述符写入前必须 cache clean，读取前必须 cache invalidate。
 
 ---
 
@@ -97,7 +102,16 @@
    - `kbase-parameters.txt`（以及 `su` 可用时的 `-root.txt`）：`/sys/module/mali_kbase/parameters/*` 只读参数；
    - `devfreq.txt`、`platform-gpu.txt`：GPU 频率 governor/当前频率和平台设备 `runtime_status`；
    - `vendor-blob-paths.txt`：`/vendor/lib64/hw` 里的 Vulkan 驱动文件名与 `/vendor/firmware` 下疑似 GPU 固件文件名（**只记录文件名，不自动拉取、不写入仓库**）。
-5. **自动化测试**：`tests/test_gpu_hardware.py`（6 项测试）和 CI 集成；`.gitignore` 新增忽略 `evidence/`、`*.so`、`*.ko`，防止误传私有固件或驱动二进制。
+5. **自动化测试**：`tests/test_gpu_hardware.py`（6 项测试）+ 新增 `tests/test_gpu_bringup.py`（10 项测试），均已接入 `host-check.yml`；`.gitignore` 忽略 `evidence/`、`*.so`、`*.ko`，防止误传私有固件或驱动二进制。
+6. **完整拓扑提取与上电依赖规划器（新增，离线只读）**：`scripts/plan-gpu-bringup.py`
+   - 解析完整 live FDT 的 phandle 引用、父子 `#address-cells/#size-cells` 下的 `reg`、中断父节点 cell 宽度（兼容 3/4 cell），提取 OPP（去重、重复项、单调性检查）、GPUEB 收发 IPI 表与名称一致性、dummy `mbox0_init` 标注、共享内存表、GHPM/GPUPMDA 寄存器名、PMA 与 SMMUv3 SID/MPAM/`interrupt-disable`、全树共享 SPI 冲突和 `mt6316` 候选 buck。
+   - 输出带 `depends_on` 的 8 步上电顺序（采证据 → 确认 VGPU/VSTACK 电压轨 → 电源与 GHPM → GPUEB 固件/邮箱 IPI 同步 → SMMUv3 STE/队列 → CSF 固件与首次受限 GPU_ID 读取 → CSF 队列与内存映射 → 用户态 PanVK/Metal 桥接）和明确的 `blockers` 列表。始终固定输出 `hardware_safe_to_enable_now: false`、`mmio_execution_performed: false`，只做离线规划，绝不发硬件命令。
+   - 支持 `--vbuck-map <json>` 交叉核验用户确认的电压轨：检查调节器在 FDT 中确实存在、电压落在该调节器 min/max 与 OPP 电压窗口内，且 VGPU 与 VSTACK 不能映射到同一个物理 buck。
+7. **主机可验证的安全上电状态机模型（新增，不碰真实 MMIO）**：`scripts/gpu_bringup_model.py`
+   - 线性状态 `UNINITIALIZED → TOPOLOGY_VERIFIED → RAILS_READY → GHPM_POWERED → GPUEB_BOOTED → SMMU3_READY → CSF_FIRMWARE_READY → GPU_IDENTIFIED`（外加粘滞终态 `FAULT_LOCKED`）。
+   - 强制执行：live FDT sha256 与板型校验、电压轨来源证明（`confirmed_from` 只能是 `live-regulator-summary`/`live-fdt`/`board-schematic`）与双路独立性、**在所有上电+GPUEB 启动 ACK+SMMUv3 挂载完成前零 Mali 寄存器访问**、非一致性 IPI 的 cache clean/invalidate 顺序、SPI 608 单一中断归属（`gpueb` 持有中断时 Mali PWR 必须轮询/走通知；`mali` 持有中断时 GPUEB 轮询）、SMMU `interrupt-disable` 时启用故障轮询。
+   - 任何乱序调用、IPI 超长、GPUEB 启动 ACK 超时或中断双申请都会立即进入 `FAULT_LOCKED`，并按里程碑逆序回滚（含 GPUEB 邮箱/复位清理 → GHPM 下电 → 电压轨关闭）。该模型是对接未来 XNU IOKit 驱动的契约测试，**不是已完成的真机驱动**。
+8. **只读采集增强**：`scripts/collect-device-info.sh` 在 `gpu/` 下额外生成 `gpu-bringup-plan.json`/`.txt`、`proc-interrupts.txt`（核实 SPI 608/616 在 Android 下的真实归属）、`regulator-summary.txt`（定位 VGPU/VSTACK 实际物理 buck）、`clk-summary.txt`/`clk-summary-gpu.txt`（MFGPLL 频率）和 `dmesg-gpu.txt`（Android GPUEB/Mali 启动日志，含实际固件名与上电顺序）。全部通过 `cat`/`dmesg`/`grep` 只读读取。
 
 ---
 
@@ -112,14 +126,19 @@ bash scripts/collect-device-info.sh
 # 2. 查看真机 GPU 参数与官方参考是否一致
 cat opd2601-evidence-*/gpu/fdt-gpu-summary.txt
 
-# 3. 运行离线硬件检查（不连真机也能跑）
+# 3. 查看自动生成的离线 GPU 上电规划与阻塞项（纯离线，不会给设备发任何命令）
+cat opd2601-evidence-*/gpu/gpu-bringup-plan.txt
+
+# 4. 运行离线硬件检查（不连真机也能跑）
 python3 scripts/check-gpu-hardware.py
+python3 tests/test_gpu_bringup.py -v
 ```
 
-如果你愿意分享采集结果来帮助写驱动，**只需要贴出以下文本文件的内容**（不含个人数据或二进制固件）：
-- `gpu/fdt-gpu-summary.json`
-- `gpu/platform-gpu.txt`
-- `gpu/devfreq.txt`
+如果你愿意分享采集结果来帮助写驱动，**只需要贴出以下文本/JSON 文件的内容**（不含个人数据、内存转储或二进制固件）：
+- `gpu/gpu-bringup-plan.json`（或 `.txt`）和 `gpu/fdt-gpu-summary.json`
+- `gpu/regulator-summary.txt`（用来确认 VGPU/VSTACK 对应哪两路物理 buck）
+- `gpu/proc-interrupts.txt`、`gpu/clk-summary-gpu.txt`、`gpu/dmesg-gpu.txt`
+- `gpu/platform-gpu.txt`、`gpu/devfreq.txt`
 - `gpu/getprop-gpu.txt` 和 `gpu/vendor-blob-paths.txt`
 
 下一步最有价值的两件事：
