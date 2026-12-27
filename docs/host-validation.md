@@ -129,13 +129,19 @@
    - prelink 闭包统计：kext 可见目标命名 `1898/3046`；在官方 OS profile 默认 `--allow-missing` 下有 **237 处未解析闭包引用、1088 个打桩函数**，`mapping_complete=false`，`runtime qualification: pending`。
    - CI 仅上传脱敏文本日志与 `SHA256SUMS.txt`（artifact `opd2601-kernel-logs-52055182308`），`kernel.macho` 和 Apple 源码/构建树已在收尾步骤删除，**未上传任何 Apple 二进制**。
 
+5. **Linux 交叉编译带第 4 参数 `__ptrauth` 的 clang 后构建 ABI 正确内核与 prelink 云端通过（run `52058310492`，2026-12-27）**：
+   - 首轮 run `52052835651` 从源码编译钉住 LLVM `58c46bae...` 叠加 `llvm-xnu-builtin-type.patch` 与本仓 `llvm-ptrauth-null-values.patch` 成功，4 参数 `__ptrauth` 与 builtin-type 探针全部通过，LLVM 工具链缓存（约 55.7 MB）保存成功。其内核步骤因使用旧提交 `dd070b5`（不含 `+dit+bti` 等修复）未产出 `link.filelist`。
+   - 第二轮 run `52058310492`（head `054688c`）通过 `restore-keys` 前缀回退命中首轮 LLVM 缓存（秒级跳过 LLVM 重编），随后用带第 4 参数 `__ptrauth` 语义的 clang 在 Ubuntu 24.04 完成 7 项归档、原生 `DEVELOPMENT` 链接与 prelink，全流程 `success`。
+   - 产物 `kernel.macho`：`MH_FILESET`，大小 **95,141,888** 字节。上游 clang 把子头 `cpusubtype` 写为 `0x80000002`，`stamp-fileset-cpusubtype.py --apply` 将其修正为与外层一致的 `0xC0000002` 后，`--strict-loader` 复检 `changed=false` 通过。修正后 SHA-256 为 `6cc5d63679fc629f801e3f4449e9c9364067fb4267d553cd4d2923d75f444c45`。
+   - prelink 闭包统计：`unresolved closure references: 479; stubbed functions: 1923`（官方 OS profile `--allow-missing`），`runtime qualification: pending`。同样只上传日志与 SHA-256，未上传二进制。
+
 4. **DarwinBoot fileset 兼容性工具**：`scripts/stamp-fileset-cpusubtype.py` 与 `tests/test_fileset_stamp.py`（**8 项单测全过**）：
    - 修正上游 clang `MachObjectWriter` 把 arm64e 对象提升为 `0x80000002` 导致子头 `cpusubtype` 与外层不一致的问题（原子替换仅改 4 字节子头 `cpusubtype`）。
    - `--strict-loader` 完整对照 DarwinBoot `DarwinBoot.c`（`3c75734014cdab0acd9541e88057b7606ee7ae08`）第 148–287 行：检查 `LC_UNIXTHREAD`（cmdsize 288、flavor 6、count 68、入口可执行段内）、基址 4 KiB 对齐、窗口上界 `256 MiB - 2 MiB`、段不重叠、`LC_FILESET_ENTRY` 的 `entry_id >= 32` 及父段 VA 映射覆盖、`com.apple.kernel` 子/外层入口相等与子段权限/文件偏移被父段覆盖。
 
 ## 5. 尚未执行 / 未验证的事项（必须如实告知用户）
 
-1. **真机可引导链仍未闭合**：ABI 正确的 prelinked `kernel.macho` 已在 macOS CI 通过 `strict-loader`（见上），但其 prelink 仍有 237 处闭包引用依赖 `--allow-missing` 打桩/未映射处理（对应 `_unixnu_fileset_unmapped`，被调用即失败），尚未经过真机启动验证；含真实 `payload.img` 且内存窗口来自真机 FDT 的可引导 FD 也尚未生成。云端 UEFI 工作流 `fd-host-build.yml` 已在 GitHub Actions run `52053889765` 中通过（同时验证 `memory@0` disabled 时 preflight exit 1 且含 `disabled` 字样；随后用合成 FAT 链接出 67,108,864 字节 FD，`0x28` 为 `_FVH`，SHA-256 `3d431794248841c2530c768d5c4fde9e320876f944cfc5686e7c010152ecbda6`，仅上传文本日志与哈希，未上传 FD）。上述 FD 内嵌合成测试 FAT，**不能刷机**。ABI 正确的云端 `kernel.macho` 仍需以 Linux/macOS Actions 实际完成日志为准。
+1. **真机可引导链仍未闭合**：ABI 正确的 prelinked `kernel.macho` 已在 macOS CI（Apple clang，237 处未解析闭包引用）与 Linux CI（4 参数 `__ptrauth` clang，479 处未解析闭包引用）双双通过 `strict-loader`（见上），但 prelink 闭包仍依赖官方 `--allow-missing` 打桩/未映射处理（对应 `_unixnu_fileset_unmapped`，被调用即失败），尚未经过真机启动验证；含真实 `payload.img` 且内存窗口来自真机 FDT 的可引导 FD 也尚未生成。云端 UEFI 工作流 `fd-host-build.yml` 已在 GitHub Actions run `52053889765` 中通过（同时验证 `memory@0` disabled 时 preflight exit 1 且含 `disabled` 字样；随后用合成 FAT 链接出 67,108,864 字节 FD，`0x28` 为 `_FVH`，SHA-256 `3d431794248841c2530c768d5c4fde9e320876f944cfc5686e7c010152ecbda6`，仅上传文本日志与哈希，未上传 FD）。上述 FD 内嵌合成测试 FAT，**不能刷机**。ABI 正确的云端 `kernel.macho` 仍需以 Linux/macOS Actions 实际完成日志为准。
 2. **远端 CI 构建结果以 GitHub Actions 实际日志为准**：`kernel-build.yml` 依赖 GitHub Actions `macos` 运行器及 Apple 构建环境；`linux-kernel-build.yml` 需完整编译 LLVM 与 XNU（数十分钟量级），不预写未发生的结果。
 3. **真机启动、显示刷新与内存交接**：未在 OPPO Pad 6 上启动 UEFI 或 XNU。特别是：
    - 命令模式 DSI 面板在 LK 不持续刷新的情况下，GOP 写入显存后屏幕是否实时更新未验证。
