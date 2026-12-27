@@ -88,6 +88,7 @@ findings = [
     "Direct edk2 build via firmware.py needs ENABLE_SECUREBOOT=\"0\" in board.toml [firmware.defines] because stuart normally injects it.",
     "Full EDK II CLANGPDB build linked a 64 MiB SILICIUM_UEFI.fd (0x4000000 bytes, _FVH at 0x0) on Linux with BaseTools and Mu_Basecore mipisyst/libspdm submodules initialized (AutoGen error 000E otherwise).",
     "patches/framework/linux-arm64e-build.patch makes Linux kernel.py linux_env target the profile arch/iOS version (arm64e-apple-ios27.0 with -fptrauth-function-pointer-type-discrimination, -mcpu=apple-a12+dit+bti and __ARM_ARCH_8_2__..8_5__ for CAS/DIT/BTI) and links host SETUP tools with libstdc++ -L path.",
+    "Local archive-07 RELEASE snapshot reference linked all objects and only lacked _opd2601_ufs_probe_boot after auto-stubbing: extended build-fileset-release-reference.py stub regex to cover opd2601_* weak-import hooks (comparison kernel never runs).",
 ]
 completion = [
     "Firmware overlay C sources pass -Werror syntax checks against real Mu/Silicium headers and overlay static checks; firmware preflight tested end-to-end on host with a synthetic 64 MiB FAT image.",
