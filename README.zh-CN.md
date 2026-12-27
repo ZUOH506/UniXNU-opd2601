@@ -16,12 +16,16 @@
 4. 真机 FDT 采集与内存窗口自动计算工具（`scripts/apply-board-fdt.py`），自带 **fail-closed 占位内存**：未用真机 FDT 填充前，框架拒绝生成 ADT 和固件载荷。
 5. 13 个 area 的 `porting.toml` 已通过框架 `porting-record.py check` 校验（`implemented` 仅代表对应阶段 1 源码已写并附主机证据，`planned` 表示阶段 1 未做，不虚标 `device-verified`）。
 6. 姊妹固件仓库 `uefi-opd2601`：包含一键准备 UEFI 工作区的 `scripts/prepare-workspace.sh` 和端到端主机打包脚本 `scripts/build-all.sh`（`ENABLE_SECUREBOOT="0"`、256 MiB DXE Heap、328 MiB arena footprint、内嵌只读 FAT Payload）。固件侧 9/9 C 文件在真实 Mu/Silicium 头文件下通过 `-Werror` 语法检查，8 项 UEFI 单测全过。
-7. CI：官方 `porting-record.yml`、`host-check.yml`（DTS + 4 项单元测试 + `porting-record.py check` + 框架 `defconfig`）和 `kernel-build.yml`（macOS 26 + Xcode 26.6 构建 arm64e 内核，仅上传文本日志，不分发苹果内核二进制）。
+7. **完整 EDK II 主机编译链接已通过**：在 Linux 上构建 BaseTools、补齐 `mipisyst`/`libspdm` 嵌套子模块后，用框架 `firmware.build` 实际跑通 `CLANGPDB` 全流程并链接出 **67,108,864 字节（64 MiB）** 的 `SILICIUM_UEFI.fd`（`FVMAIN_COMPACT` 在 `0x0`）。注意这次测试用的是 `--skip-preflight` 和合成测试 FAT（默认 `FD_BASE=0xc0000000`），**不能用于刷机或启动**；仓库的固件 preflight 对当前 `memory@0 status="disabled"` 占位符会正确拒绝（exit 1）。
+8. Linux `arm64e` 内核交叉编译支持：`patches/framework/linux-arm64e-build.patch`（让 `linux_env` 按 profile 使用 `arm64e-apple-ios27.0`、补齐 `__ARM_ARCH_8_2__..8_5__` 使 `OS_ATOMIC_USE_LLSC=0`、修复宿主 `libstdc++` 链接路径与 `libcc_kext` 架构、支持非 LTO snapshot reference）+ `patches/llvm/llvm-ptrauth-null-values.patch`（让上游 clang 支持第 4 个 `__ptrauth` 参数 `"authenticates-null-values"`，已验证在 `llvm` `58c46bae` 叠加官方补丁后 `git apply --check` 干净）+ `scripts/prepare-linux-framework.py`（幂等套用与工具准备）。
+9. `scripts/stamp-fileset-cpusubtype.py`：把 fileset 内 `com.apple.kernel` 子头的 `cpusubtype` 对齐到外层，并提供 `--strict-loader` 完整复刻 DarwinBoot `3c757340` 的 `ParseKernelHeader`/`ParseKernel` 校验（`LC_UNIXTHREAD`、子/外层入口一致、段覆盖与权限子集）。8 项单测全过。
+10. CI：官方 `porting-record.yml`、`host-check.yml`（含新增单测、fileset 校验和框架补丁幂等应用检查）、`kernel-build.yml`（macOS 26 + Xcode 26.6，含 fileset 修正/严格装载检查）和新增的 `linux-kernel-build.yml`（Ubuntu 24.04 从源码构建带第 4 参数 `__ptrauth` 语义的 clang，再编译 arm64e 内核与 prelink）。所有内核 CI 只上传脱敏文本日志和 SHA-256 manifest，**绝不上传 Apple 二进制**。
 
 详细的已测/未测清单见 **[docs/host-validation.md](docs/host-validation.md)**。
 
 ## 未完成（需要真机推进）
 
+- **ABI 正确、可用于启动链的 `kernel.macho` 与内嵌真实 `payload.img` 的 FD**：本地冒烟构建为了验证管线，临时把头文件里的第 4 参数退化为 3 参数（空指针签名在真机上可能 PAC 认证失败），因此本地冒烟内核**绝不能上机**。上机候选必须来自带 `llvm-ptrauth-null-values.patch` 的 clang（`linux-kernel-build.yml`）或 Apple clang（`kernel-build.yml`），并跑过 `stamp-fileset-cpusubtype.py --apply --strict-loader`。
 - OPPO Pad 6 真机启动与控制台实测（需要先解锁 bootloader，并确认该机是否支持临时 boot）。
 - SMP 多核（默认 `smp=1`）、UFS 存储/根卷、触摸、Wi-Fi、音频、电源管理。
 - Immortalis-G925 GPU Metal 加速（现阶段不可行）；后续若需 GUI，只能研究 `GopFramebuffer` CPU 呈现驱动的 27.0.1 ABI 适配。
@@ -32,6 +36,7 @@
 # 1. 主机静态检查与单元测试（不需要真机）
 python3 scripts/check-board-inputs.py
 python3 tests/test_board_fdt.py -v
+python3 tests/test_fileset_stamp.py -v
 python3 /path/to/UniXNU/scripts/porting-record.py check --device "$PWD"
 
 # 2. 只读采集真机信息（USB 调试连接后）

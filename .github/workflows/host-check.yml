@@ -28,9 +28,19 @@ jobs:
         run: |
           python3 scripts/check-board-inputs.py
           python3 tests/test_board_fdt.py -v
+          python3 tests/test_fileset_stamp.py -v
           python3 scripts/check-gpu-hardware.py
           python3 tests/test_gpu_hardware.py -v
           python3 scripts/apply-board-fdt.py --help > /dev/null
+          python3 scripts/prepare-linux-framework.py --help > /dev/null
+          bash -n scripts/linux/ditto scripts/linux/sw_vers scripts/linux/sysctl
+      - name: Verify Linux framework patch series on pinned checkout
+        run: |
+          python3 scripts/prepare-linux-framework.py --framework "$GITHUB_WORKSPACE/framework"
+          python3 scripts/prepare-linux-framework.py --framework "$GITHUB_WORKSPACE/framework"
+          for f in clang clang++ cc install gm4 xcrun; do
+            bash -n "$GITHUB_WORKSPACE/framework/scripts/linux/$f"
+          done
       - name: Porting record check
         run: python3 framework/scripts/porting-record.py check --device "$GITHUB_WORKSPACE"
       - name: Framework defconfig resolution

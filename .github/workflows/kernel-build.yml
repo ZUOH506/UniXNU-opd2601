@@ -79,6 +79,15 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: ./unixnu build kernel -D "$UNIXNU_DEVICE"
 
+      - name: Normalize and verify DarwinBoot fileset cpusubtype
+        if: success()
+        run: |
+          KERNEL=$(find "$GITHUB_WORKSPACE/framework/out" -path '*/kernel/kernel.macho' -print -quit)
+          test -n "$KERNEL"
+          python3 device/scripts/stamp-fileset-cpusubtype.py "$KERNEL" --apply --strict-loader --json
+          python3 device/scripts/stamp-fileset-cpusubtype.py "$KERNEL" --strict-loader --json
+          shasum -a 256 "$KERNEL"
+
       - name: Collect text logs and SHA-256 manifest only
         if: always()
         run: |

@@ -37,7 +37,9 @@ archives = [
   "component:ArmCpu",
   "build-libpthread-kernel.py",
   "build-opd2601-stubs.py",
-  "build-fileset-release-reference.py --tree . --lto",
+  # Non-LTO (snapshot) RELEASE reference works on both macOS and Linux cctools-port
+  # (setup-toolchain.py builds ld64 with --disable-lto-support; no Xcode libLTO on Linux).
+  "build-fileset-release-reference.py --tree .",
 ]
 config_fragments = ["arch:configs/common.config", "soc:configs/mt6991.config", "os:configs/ipados.config"]
 patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu-12377/series"]

@@ -9,7 +9,11 @@ Format-2 UniXNU device repository for **OPPO Pad 6 (OPD2601, MediaTek MT6991Z / 
 ## Status (honest boundary)
 
 - **Done and host-verified**: Format-2 configuration, embedded MT6991 SoC layer (CPU `0x0..0x700`, GICv3, 13 MHz timer, PSCI SMC, UART0), 78-patch XNU series verified with `git apply` on `xnu` commit `ac9718fb1af618d5ce8678d0dc6e8a58f252216f`, fail-closed FDT memory-window tooling, read-only UFSHCI register probe (opt-in only), CI workflows, and 13-area `porting.toml` (passes framework `porting-record.py check`).
-- **Not yet done**: real OPPO Pad 6 device boot, SMP validation, native GPU/Metal (Immortalis-G925 has no XNU Metal driver — see the hardware facts, disabled reference nodes and PanVK/CSF roadmap in [docs/GPU-G925.md](docs/GPU-G925.md)), native UFS storage/root, touch, Wi-Fi, audio, charging.
+- **Build milestones beyond static checks**:
+  - Full EDK II `CLANGPDB` compile/AutoGen/link in `uefi-opd2601` produced a `67108864`-byte `SILICIUM_UEFI.fd` (`_FVH` at `0x0`) with BaseTools built. It embedded a **synthetic test FAT** via `--skip-preflight` at default `FD_BASE`, so it is **not bootable or flashable**; firmware preflight correctly rejects the checked-in disabled `memory@0` placeholder.
+  - Linux `arm64e` cross build support is captured in `patches/framework/linux-arm64e-build.patch` (profile `arch`/`ios_version` triple, `__ARM_ARCH_8_2__..8_5__` CAS selection, host `libstdc++` path, `libcc_kext` arch fix, non-LTO `ld64` compatible archive step), plus `patches/llvm/llvm-ptrauth-null-values.patch` for Apple's 4-argument `__ptrauth` syntax.
+  - `scripts/stamp-fileset-cpusubtype.py` normalizes the `com.apple.kernel` child `cpusubtype` and `--strict-loader` mirrors DarwinBoot `ParseKernelHeader`/`ParseKernel` geometry and segment coverage checks (8 unit tests pass).
+- **Not yet done**: a verified ABI-correct prelinked `kernel.macho` and payload-preflighted bootable FD (ABI-correct 4-arg `__ptrauth` clang is built by `.github/workflows/linux-kernel-build.yml`; local smoke builds with a temporary 3-arg header fallback only to test the pipeline and must never be booted), real OPPO Pad 6 device boot, SMP validation, native GPU/Metal (Immortalis-G925 has no XNU Metal driver — see [docs/GPU-G925.md](docs/GPU-G925.md)), native UFS storage/root, touch, Wi-Fi, audio, charging.
 
 Read **[README.zh-CN.md](README.zh-CN.md)** and **[docs/PORTING.zh-CN.md](docs/PORTING.zh-CN.md)** before doing anything with a real tablet.
 

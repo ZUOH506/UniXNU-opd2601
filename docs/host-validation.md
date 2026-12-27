@@ -98,14 +98,34 @@
 - UniXNU 框架 `cli.py` `cmd_build` 顺序经读源码确认为 `kernel → package → payload → firmware`（与参数书写顺序无关），因此
   `payload.img` 一定先于固件 preflight 生成。`firmware.py` 直接调用 `build` 所需的 `ENABLE_SECUREBOOT="0"` 已写入 `[firmware.defines]`。
 
+## 4.5 本轮新增的主机实测（真实命令与结果）
+
+1. **完整 EDK II `CLANGPDB` 编译与链接（已通过，但产物不可刷机）**：
+   - 准备：`uefi-opd2601/scripts/prepare-workspace.sh` 已在嵌套子模块列表中加入 `mipisyst` 和 `libspdm`（否则 `MdePkg.dec`/`SecurityPkg.dec` 的无条件 `[Includes]` 让 AutoGen 报 `error 000E`）；`tools/verify_mu_patches.py` 输出 `PASS`。
+   - 在独立 UEFI 工作区构建 BaseTools，放入一个 64 MiB 的合成 FAT（内仅放一个测试说明文本 `README.TXT`）作为 `out/opd2601-payload.img`，并临时绕过 preflight（`--skip-preflight`），通过框架 `firmware.build` 执行 `build -p Platforms/OPPO/opd2601Pkg/opd2601.dsc -a AARCH64 -t CLANGPDB`。
+   - 结果：**exit 0**，生成 `SILICIUM_UEFI.fd` 恰好 **67,108,864（`0x4000000`）字节**，`0x0` 处为 `_FVH`（`FVMAIN_COMPACT`），仅一条上游库类声明 warning（`ArmPsciResetSystemLib.inf`）。
+   - 反向验证 fail-closed：正常运行 `scripts/prepare-uefi-payload.py` 时，因仓库 `memory@0` 为 `status="disabled"` 而正确报错退出（exit 1）。因此上述临时 FD **不含真机内存布局、不含真 `kernel.macho`，不是可引导固件**。
+2. **Linux arm64e 交叉工具链与 XNU 编译推进**：
+   - 使用钉住 LLVM `58c46bae21181fb4240cf964461bea738d96d50e` + `llvm-xnu-builtin-type.patch` 构建的 Linux 交叉工具链（`cctools-port` `1030.6.3-ld64-956.6`、`mig`、`iig`、`lzfse`）。
+   - 修复了框架 `5dc00d2` 在 Linux 下的几处问题并固化为 `patches/framework/linux-arm64e-build.patch`：
+     - `linux_env` 原写死 `arm64-apple-ios17.0` 与 `-Wno-missing-designated-field-initializers` 等上游不存在的告警名；现按 profile 传 `arm64e-apple-ios27.0`、合法告警名，并补 `-D__ARM_ARCH_8_2__=1 .. -D__ARM_ARCH_8_5__=1`（否则 `libkern/os/atomic_private.h` 的 `OS_ATOMIC_USE_LLSC` 为 1，`sched_clutch.c` 报 `#error "Expecting CAS implementation of os_atomic_rmw_loop()"`）。
+     - `xnu-host-cc` 带 `-nostdlib` 链接时找不到 `-lstdc++`；通过 `gcc -print-file-name=libstdc++.so` 自动补 `-L` 目录解决。
+     - `prepare-xnu.py` 的 `libcc_kext.a` 原写死 `arm64`/iOS 17，现跟随目标架构与系统版本；`ipsw.py` 在 Linux 下用 Go 版 `ipsw fw aea` 处理 AEA（内核 cache 本身走 HTTP Range + `lzfse -decode`）。
+   - 本地预编译 clang 不支持第 4 个 `__ptrauth` 参数，故本地冒烟仅在 `.cache/xnu-work` 与已安装到 `fakeroot`/`EXPORT_HDRS` 的头文件中把 `OS_PTRAUTH_SIGNED_PTR_AUTH_NULL` 临时退化为 3 参数（首次只改源码树未改 `fakeroot` 导致第 5 轮仍失败，同步全部副本后通过）。
+     本地冒烟实际跑通了 `firehose`（`libfirehose_kernel.a`）、`libcc_kext.a`、全部 BSD 目标与 `LDFILELIST bsd`，并推进到 osfmk 主体编译（在补 `__ARM_ARCH_8_2__` 宏后全量重编）。**3 参数退化内核不具备真机 `cr_label` 空指针 PAC 语义，绝不用于真机启动。**
+3. **ABI 正确的 LLVM 与 CI 构建链路**：
+   - 新增 `patches/llvm/llvm-ptrauth-null-values.patch`（修改 `ParseDecl.cpp`、`SemaType.cpp`、`DiagnosticParseKinds.td`、`Attr.td`），已在真实 LLVM `58c46bae...` 源文件上验证：先 `git apply` `llvm-xnu-builtin-type.patch` 成功，再 `git apply --check` 本补丁成功。
+   - `patches/xnu-prelink/reference-sections.patch` 修复 XnuPrelink `fileset_match.py` 中 `section_of` 返回 `'?'` 时 `.split(',')[1]` 越界问题（已在 `XnuPrelink` 钉住提交 `c645d76...` 上应用）。
+   - `board.toml` 的 fileset reference 去掉 `--lto`（snapshot 模式同样产出 prelink 所需的 `mach.release.bcm2837.unstripped.noctf`，兼容 `setup-toolchain.py` 用 `--disable-lto-support` 编出的 `ld64`）。
+   - 新增 `.github/workflows/linux-kernel-build.yml`（`ubuntu-24.04` 源码构建支持 4 参数 `__ptrauth` 的 clang 后构建 `kernel` + `prelink`），`macos` 的 `kernel-build.yml` 也补上 fileset 修正与严格校验。所有内核 CI 只上传脱敏文本日志与 SHA-256，不上传任何 Apple 二进制或 prelink 后内核。
+4. **DarwinBoot fileset 兼容性工具**：`scripts/stamp-fileset-cpusubtype.py` 与 `tests/test_fileset_stamp.py`（**8 项单测全过**）：
+   - 修正上游 clang `MachObjectWriter` 把 arm64e 对象提升为 `0x80000002` 导致子头 `cpusubtype` 与外层不一致的问题（原子替换仅改 4 字节子头 `cpusubtype`）。
+   - `--strict-loader` 完整对照 DarwinBoot `DarwinBoot.c`（`3c75734014cdab0acd9541e88057b7606ee7ae08`）第 148–287 行：检查 `LC_UNIXTHREAD`（cmdsize 288、flavor 6、count 68、入口可执行段内）、基址 4 KiB 对齐、窗口上界 `256 MiB - 2 MiB`、段不重叠、`LC_FILESET_ENTRY` 的 `entry_id >= 32` 及父段 VA 映射覆盖、`com.apple.kernel` 子/外层入口相等与子段权限/文件偏移被父段覆盖。
+
 ## 5. 尚未执行 / 未验证的事项（必须如实告知用户）
 
-1. **完整 EDK II 编译与链接**：未在本沙箱拉取完整多 GB 子模块并运行 `BaseTools` + `build -p Platforms/OPPO/opd2601Pkg/opd2601.dsc`
-   生成 `SILICIUM_UEFI.fd`。`AutoGen` 生成、全部库实例链接、FV/LZMA 压缩仍待用户在 Linux 构建机上实测。
-   - 若后续完整构建暴露单个模块的 C/汇编问题，应先修在 `uefi-opd2601` overlay 中并重跑 `check_overlay.py` 与 `check_c_syntax.py`。
-2. **XNU arm64e 内核编译与 XnuPrelink**：未在本沙箱编译 XNU 内核。arm64e 带 PAC 的内核构建需要 Apple clang（macOS + Xcode，
-   参考 `kernel-build.yml`）以及 iPadOS 27.0.1 原版 `kernelcache` 做 prelink（另需 `--unique-chip-id HEX` 或环境变量 `UNIXNU_UNIQUE_CHIP_ID`）。
-   - 本仓库 CI 的 `kernel-build.yml` 依赖 GitHub Actions `macos` 运行器及 Apple 构建环境，本次未在远端 CI 执行。
+1. **ABI 正确的 prelinked `kernel.macho` 与含真实 `payload.img` 的可引导 FD**：截至本记录提交时，尚未拿到通过 prelink 且完成 `stamp-fileset-cpusubtype.py --strict-loader` 校验的 `kernel.macho`（Linux CI 首次构建和 macOS CI 为手动触发，结果以 Actions 运行日志为准）；上述完整 EDK II FD 内嵌的是合成测试 FAT，不能刷机。
+2. **远端 CI 构建结果以 GitHub Actions 实际日志为准**：`kernel-build.yml` 依赖 GitHub Actions `macos` 运行器及 Apple 构建环境；`linux-kernel-build.yml` 需完整编译 LLVM 与 XNU（数十分钟量级），不预写未发生的结果。
 3. **真机启动、显示刷新与内存交接**：未在 OPPO Pad 6 上启动 UEFI 或 XNU。特别是：
    - 命令模式 DSI 面板在 LK 不持续刷新的情况下，GOP 写入显存后屏幕是否实时更新未验证。
    - UEFI `MemoryInitPei` 运行时检查、DarwinBoot 从 `EfiConventionalMemory` 申请窗口是否成功、`dram-base/dram-size` 与实际分配位置在 XNU

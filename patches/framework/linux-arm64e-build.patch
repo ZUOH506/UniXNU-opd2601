@@ -1,0 +1,233 @@
+diff --git a/scripts/build-fileset-release-reference.py b/scripts/build-fileset-release-reference.py
+index 5090d11..3dc4750 100644
+--- a/scripts/build-fileset-release-reference.py
++++ b/scripts/build-fileset-release-reference.py
+@@ -38,6 +38,29 @@ def reusable(final, record, inputs):
+         return False
+ 
+ 
++# XNU's PGO support calls the LLVM profile runtime, which a macOS SDK links from
++# libclang_rt.profile. A host without that library leaves the two entry points
++# undefined; this comparison kernel never runs and the prelink reads its layout,
++# so they return zero.
++PROFILE_STUBS = '''#include <stdint.h>
++uint64_t
++__llvm_profile_get_size_for_buffer_internal(const char *data_begin, const char *data_end,
++    const char *counters_begin, const char *counters_end, const char *bitmap_begin, const char *bitmap_end,
++    const char *names_begin, const char *names_end, const char *vtable_begin, const char *vtable_end,
++    const char *vnames_begin, const char *vnames_end)
++{
++\treturn 0;
++}
++int
++__llvm_profile_write_buffer_internal(char *buffer, const char *data_begin, const char *data_end,
++    const char *counters_begin, const char *counters_end, const char *bitmap_begin, const char *bitmap_end,
++    const char *names_begin, const char *names_end)
++{
++\treturn 0;
++}
++'''
++
++
+ def linked_objects(directory, lto):
+     if lto:
+         # XNU splits the final link into non-LTO objects and the code generated
+@@ -115,7 +138,7 @@ def main():
+         f'DEPLOYMENT_LINKER_FLAGS=-Wl,-ios_version_min,{os.environ.get("UNIXNU_IOS_VERSION", "26.0")}',
+         f'RC_DARWIN_KERNEL_VERSION={os.environ.get("UNIXNU_XNU_DARWIN", "25.5.0")}',
+         f'RC_ProjectSourceVersion={os.environ.get("UNIXNU_XNU_VERSION", "12377.121.6")}',
+-        f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0','MAKEJOBS=-j8',
++        f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0',f'MAKEJOBS=-j{int(os.environ.get("JOBS", "4"))}',
+         f'LDFLAGS_KERNEL_LTO=-miphoneos-version-min={inputs["versions"]["UNIXNU_IOS_VERSION"]} -Wl,-mllvm,-inline-threshold=100',
+         f'CFLAGS_EXTRA={flags}',
+         'copyio.o_CFLAGS_ADD=-march=armv8.1-a','pcb.o_CFLAGS_ADD=-march=armv8.1-a',
+@@ -132,8 +155,11 @@ def main():
+     # comparison kernel never runs, the prelink step reads its layout.
+     build_log = (output / f'{mode}-build.log').read_text()
+     stub_names = sorted(set(re.findall(r'^\s+"(_(?:native_[a-z0-9_]+|boot_log_rounds|boot_cache_input_capture))"', build_log, re.M)))
+-    if stub_names:
+-        (output / 'native-stubs.c').write_text(''.join(f'long {name[1:]};\n' for name in stub_names))   # the linker names carry the leading underscore
++    stubs = ''.join(f'long {name[1:]};\n' for name in stub_names)   # the linker names carry the leading underscore
++    if '__llvm_profile_get_size_for_buffer_internal' in build_log and '__llvm_profile_write_buffer_internal' in build_log:
++        stubs += PROFILE_STUBS
++    if stubs:
++        (output / 'native-stubs.c').write_text(stubs)
+         iphoneos = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
+         subprocess.run(['xcrun', 'clang', '-arch', 'arm64e', '-mkernel', '-isysroot', iphoneos, '-c',
+                         '-o', str(output / 'native-stubs.o'), str(output / 'native-stubs.c')], check=True)
+diff --git a/scripts/linux/prepare-xnu.py b/scripts/linux/prepare-xnu.py
+index efef7a6..e96f148 100755
+--- a/scripts/linux/prepare-xnu.py
++++ b/scripts/linux/prepare-xnu.py
+@@ -9,6 +9,7 @@
+ Each rewrite checks whether it is still needed, so both modes can run on every build.
+ """
+ from pathlib import Path
++import os
+ import shutil
+ import subprocess
+ import sys
+@@ -109,8 +110,11 @@ def build_cc_kext():
+     # kernel headers (Kernel.framework); inttypes.h, stdio.h and gethostuuid.h come from Libc and Libsyscall, as they
+     # do from an SDK's usr/include.
+     out = FAKEROOT / 'usr/local/lib/kernel/libcc_kext.a'
+-    if out.is_file():
+-        return
++    # The kernel's own target, not a fixed arm64/iOS 17: an arm64e kernel refuses
++    # an arm64 archive ("ignoring file ... building for iOS-arm64e but attempting
++    # to link with file built for iOS-arm64") and loses the profile symbols.
++    arch = os.environ.get('UNIXNU_XNU_ARCH', 'arm64')
++    ios = os.environ.get('UNIXNU_IOS_VERSION', '17.0')
+     src = ROOT / '.cache/linux'
+     fetch(src / 'llvm-project', 'https://github.com/llvm/llvm-project', LLVM_COMMIT,
+           'compiler-rt/lib/profile', 'compiler-rt/include/profile')
+@@ -120,7 +124,7 @@ def build_cc_kext():
+     objects.mkdir(parents=True, exist_ok=True)
+     out.parent.mkdir(parents=True, exist_ok=True)
+     for name in PROFILE_SOURCES:
+-        subprocess.run(['xcrun', 'clang', '-target', 'arm64-apple-ios17.0', '-arch', 'arm64', '-isysroot', FAKEROOT,
++        subprocess.run(['xcrun', 'clang', '-target', f'{arch}-apple-ios{ios}', '-arch', arch, '-isysroot', FAKEROOT,
+                         '-mkernel', '-DKERNEL_USE', '-O3', '-fPIC', '-w',
+                         '-I', rt / 'include', '-I', FAKEROOT / 'System/Library/Frameworks/Kernel.framework/Headers',
+                         '-idirafter', src / 'Libc/include', '-idirafter', XNU / 'libsyscall/wrappers',
+diff --git a/scripts/linux/setup-toolchain.py b/scripts/linux/setup-toolchain.py
+index 2bbb6ed..743576a 100755
+--- a/scripts/linux/setup-toolchain.py
++++ b/scripts/linux/setup-toolchain.py
+@@ -111,6 +111,10 @@ HOST_CC = '''#!/bin/sh
+ compile_only=0
+ for a in "$@"; do [ "$a" = "-c" ] && compile_only=1; done
+ if [ "$compile_only" = 0 ]; then
++    gxx_lib=$(dirname "$(gcc -print-file-name=libstdc++.so 2>/dev/null || echo libstdc++.so)")
++    if [ -f "$gxx_lib/libstdc++.so" ] || [ -f "$gxx_lib/libstdc++.so.6" ]; then
++        set -- "$@" "-L$gxx_lib"
++    fi
+     set -- "$@" "-L{lib}" -lmacho -lstuff -luuid -lbsd
+ fi
+ exec "{clang}" \\
+@@ -208,13 +212,22 @@ def host_tools(llvm_config=None):
+                               dispatch_cflags=warning if supports_warning else '')
+ 
+ 
++def has_ptrauth_null_values(clang):
++    probe = 'int * __ptrauth(2, 1, 0, "authenticates-null-values") unixnu_null_ptr;\n'
++    return subprocess.run([str(clang), '-target', 'arm64e-apple-ios27.0', '-fsyntax-only', '-x', 'c', '-'],
++                          input=probe, text=True, capture_output=True).returncode == 0
++
++
+ def llvm(prefix, work, jobs, host):
+     """clang with llvm-xnu-builtin-type.patch, for AArch64 only."""
+     clang = prefix / 'llvm/bin/clang'
+-    if not clang.exists():
++    if not clang.exists() or not has_ptrauth_null_values(clang):
+         src = work / 'llvm-project'
+         git_checkout(src, 'https://github.com/llvm/llvm-project', LLVM_COMMIT)
+         run(['git', '-C', src, 'apply', HERE / 'llvm-xnu-builtin-type.patch'])
++        ptrauth_patch = HERE / 'llvm-ptrauth-null-values.patch'
++        if ptrauth_patch.is_file():
++            run(['git', '-C', src, 'apply', ptrauth_patch])
+         run(['cmake', '-G', 'Ninja', '-S', src / 'llvm', '-B', src / 'build',
+              '-DLLVM_ENABLE_PROJECTS=clang', '-DLLVM_TARGETS_TO_BUILD=AArch64',
+              '-DCMAKE_BUILD_TYPE=Release', '-DLLVM_ENABLE_ASSERTIONS=ON',
+diff --git a/scripts/unixnu/ipsw.py b/scripts/unixnu/ipsw.py
+index 527cd55..13fefb0 100644
+--- a/scripts/unixnu/ipsw.py
++++ b/scripts/unixnu/ipsw.py
+@@ -12,8 +12,10 @@ import io
+ import json
+ import platform
+ import plistlib
++import shutil
+ import struct
+ import subprocess
++import tempfile
+ import time
+ import urllib.error
+ import urllib.request
+@@ -198,8 +200,8 @@ class Ipsw:
+ def decrypt_aea(path):
+     """Decrypt an AEA archive beside it (name without .aea), cached with the sha256 of both files.
+ 
+-    The key is fetched by `ipsw fw aea --key` from the key URL in the archive header and passed to macOS aea;
+-    it is not written to disk or the log.
++    On macOS the key comes from `ipsw fw aea --key` and `/usr/bin/aea` decrypts it; on other hosts
++    `ipsw fw aea` does both in Go. The key is never written to disk or the log.
+     """
+     out = path.with_suffix('')
+     record = out.with_suffix(out.suffix + '.json')
+@@ -209,7 +211,26 @@ def decrypt_aea(path):
+                 and data.get('size') == out.stat().st_size:
+             return out
+     if platform.system() != 'Darwin':
+-        raise Error(f'{path.name} is AEA encrypted; decrypting it needs macOS /usr/bin/aea')
++        # ipsw unwraps the AEA key and decrypts in Go on any host; only Apple's
++        # aea tool is macOS-only. It names the output after the input without
++        # the .aea suffix, so it lands exactly where the macOS branch writes.
++        binary = tool('ipsw', 'ipsw fw aea decrypts Apple Encrypted Archives on Linux (github.com/blacktop/ipsw)')
++        log(f'ipsw: decrypting {path.name}')
++        scratch = Path(tempfile.mkdtemp(dir=path.parent, prefix='.aea-'))
++        try:
++            result = subprocess.run([binary, 'fw', 'aea', str(path), '--output', str(scratch)],
++                                    capture_output=True, text=True)
++            produced = scratch / out.name
++            if result.returncode or not produced.is_file():
++                detail = (result.stderr or result.stdout).strip()[-300:]
++                raise Error(f'ipsw fw aea of {path.name} failed: {detail}')
++            produced.replace(out)
++        finally:
++            shutil.rmtree(scratch, ignore_errors=True)
++        source = json.loads(path.with_suffix(path.suffix + '.json').read_text())
++        record.write_text(json.dumps({'member': source.get('member'), 'aea_sha256': source.get('sha256'),
++                                      'size': out.stat().st_size, 'sha256': sha256_file(out)}, indent=2) + '\n')
++        return out
+     tool('aea', 'macOS /usr/bin/aea decrypts AEA disk images')
+     ipsw = tool('ipsw', 'the ipsw tool fetches the AEA key (brew install blacktop/tap/ipsw)')
+     log(f'ipsw: fetching the AEA key of {path.name}')
+diff --git a/scripts/unixnu/kernel.py b/scripts/unixnu/kernel.py
+index 08f85a8..0b81b88 100644
+--- a/scripts/unixnu/kernel.py
++++ b/scripts/unixnu/kernel.py
+@@ -79,8 +79,12 @@ def toolchain_path(path=None):
+ def linux_env(ctx):
+     """Environment of the kernel step on a Linux host, with the toolchain of scripts/linux/setup-toolchain.py.
+ 
+-    The xcrun shim answers every --sdk query with the fakeroot this build makes. The target is plain arm64 for
+-    iOS 17, so the clang wrapper adds only the flag that keeps C++ static destructors in __mod_term_func.
++    The xcrun shim answers every --sdk query with the fakeroot this build makes. The target comes from the
++    arch and OS profiles (arm64 iOS 17 when they say nothing): the clang wrapper prepends it to every compile,
++    so a hardcoded iOS 17 target here would make an arm64e iOS 27 kernel compile against the wrong deployment.
++    The wrapper also adds the ptrauth discrimination flag Apple turns on for -mkernel, which upstream clang
++    leaves opt-in, and the flag that keeps C++ static destructors in __mod_term_func. HOST_CC and MIGCOM point
++    at the glibc-based host tools, so SETUP and other build-time helpers never compile through the Darwin target.
+     CCC_OVERRIDE_OPTIONS (read by the clang driver itself, so also by the archive builders that replay xnu's
+     compile records) turns off two warnings that upstream clang has and Apple clang does not; the builders compile
+     with -Werror.
+@@ -92,14 +96,24 @@ def linux_env(ctx):
+         if not path.exists():
+             raise Error(f'{path} missing; run "sudo scripts/linux/setup-toolchain.py {toolchain}"')
+     fakeroot = ctx.tree / '.cache/fakeroot'
++    arch = ctx.board.get('arch', {}).get('name', 'arm64')
++    ios = str(ctx.board.get('os', {}).get('ios_version', '17.0'))
++    # Apple clang -mcpu=apple-a14 predefines __ARM_ARCH_8_2__..8_5__; libkern/os/atomic_private.h
++    # needs __ARM_ARCH_8_2__ to select CAS (OS_ATOMIC_USE_LLSC=0) instead of LL/SC.
++    extra = ('-mllvm -disable-atexit-based-global-dtor-lowering '
++             '-D__ARM_ARCH_8_2__=1 -D__ARM_ARCH_8_3__=1 -D__ARM_ARCH_8_4__=1 -D__ARM_ARCH_8_5__=1')
++    if arch == 'arm64e':
++        extra = '-fptrauth-function-pointer-type-discrimination ' + extra
+     return {'PATH': os.pathsep.join([str(clt / 'bin'), str(toolchain / 'bin'), os.environ.get('PATH', '')]),
+             'LC_ALL': 'C', 'CLT_PREFIX': str(clt), 'XCTOOLCHAIN_PREFIX': str(xctoolchain),
++            'PLATFORM': 'iPhoneOS', 'HOST_CC': str(clt / 'bin/xnu-host-cc'),
++            'MIGCOM': str(clt / 'libexec/migcom'),
+             'XNU_TOOLCHAIN_BIN': f'{clt / "bin"} {xctoolchain / "bin"}',
+-            'UNIXNU_SDKROOT': str(fakeroot), 'UNIXNU_SDK_VERSION': '17.0',
++            'UNIXNU_SDKROOT': str(fakeroot), 'UNIXNU_SDK_VERSION': ios,
+             'UNIXNU_PLATFORM_PATH': str(fakeroot / 'Platforms/iPhoneOS.platform'),
+-            'CROSS_CLANG': str(toolchain / 'llvm/bin/clang'), 'DARWIN_TRIPLE': 'arm64-apple-ios17.0',
+-            'CROSS_EXTRA_FLAGS': '-mllvm -disable-atexit-based-global-dtor-lowering',
+-            'CCC_OVERRIDE_OPTIONS': '# +-Wno-missing-designated-field-initializers +-Wno-unused-but-set-global'}
++            'CROSS_CLANG': str(toolchain / 'llvm/bin/clang'), 'DARWIN_TRIPLE': f'{arch}-apple-ios{ios}',
++            'CROSS_EXTRA_FLAGS': extra,
++            'CCC_OVERRIDE_OPTIONS': '# +-Wno-missing-field-initializers +-Wno-unused-but-set-variable'}
+ 
+ 
+ def archive_plan(ctx):

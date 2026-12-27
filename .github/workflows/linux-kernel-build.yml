@@ -1,0 +1,173 @@
+name: Linux arm64e kernel build
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: opd2601-linux-kernel-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FRAMEWORK_REVISION: 5dc00d201496a1e7a72d1f5db23f041eb94ace1c
+  DEFCONFIG: opd2601_bootstrap_defconfig
+  UNIXNU_TOOLCHAIN: /home/runner/unixnu-linux
+  UNIXNU_OUT: /home/runner/unixnu-out
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-kernel-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - name: Check out device repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Check out pinned UniXNU framework
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ env.FRAMEWORK_REVISION }}
+          path: framework
+          persist-credentials: false
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config ninja-build python3 python3-dev \
+            xz-utils libssl-dev zlib1g-dev libbsd-dev uuid-dev llvm-dev libclang-dev \
+            device-tree-compiler git patch flex bison bzip2 cpio rsync curl wget \
+            ca-certificates tcsh unifdef cmake clang lld mtools ccache lz4
+
+      - name: Apply Linux arm64e framework and XnuPrelink patches
+        run: |
+          test "$(cat device/ci/framework-revision)" = "$FRAMEWORK_REVISION"
+          test "$(git -C framework rev-parse HEAD)" = "$FRAMEWORK_REVISION"
+          git -C framework submodule update --init --depth 1 kits/XnuPrelink
+          python3 device/scripts/prepare-linux-framework.py --framework framework
+          # Copy tools from framework scripts/linux AFTER applying our patch to setup-toolchain.py.
+          # setup-toolchain.py writes CLT wrappers and /usr/bin/{xcrun,plutil,codesign} itself.
+
+      - name: Free runner disk space for LLVM source build
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet
+          df -h /
+
+      - name: Restore prebuilt XNU Linux toolchain cache
+        id: tc-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.UNIXNU_TOOLCHAIN }}
+          key: opd2601-linux-tc-v4-ptrauth4-${{ hashFiles('framework/scripts/linux/setup-toolchain.py', 'framework/scripts/linux/llvm-xnu-builtin-type.patch', 'device/patches/llvm/**', 'device/patches/framework/linux-arm64e-build.patch') }}
+
+      - name: Build patched Linux XNU toolchain (clang with 4-arg ptrauth)
+        env:
+          TMPDIR: /var/tmp
+        run: |
+          sudo mkdir -p "$UNIXNU_TOOLCHAIN"
+          sudo env UNIXNU_TOOLCHAIN="$UNIXNU_TOOLCHAIN" \
+            python3 framework/scripts/linux/setup-toolchain.py \
+              --package-manager none --llvm-config /usr/bin/llvm-config-18 \
+              --jobs 4 "$UNIXNU_TOOLCHAIN"
+          sudo chown -R runner:runner "$UNIXNU_TOOLCHAIN"
+          sudo install -m 755 device/scripts/linux/ditto device/scripts/linux/sw_vers /usr/local/bin/
+          # XNU Makefile/MakeInc.top call /usr/sbin/sysctl -n hw.memsize|hw.physicalcpu directly.
+          if [ ! -x /usr/sbin/sysctl.procps ]; then
+            sudo mv /usr/sbin/sysctl /usr/sbin/sysctl.procps
+          fi
+          sudo install -m 755 device/scripts/linux/sysctl /usr/sbin/sysctl
+          /usr/sbin/sysctl -n hw.memsize
+          # Probe 1: semantic check of Apple's 4th __ptrauth argument (do not combine with -E).
+          printf 'int * __ptrauth(2, 1, 0, "authenticates-null-values") p;\n' \
+            | "$UNIXNU_TOOLCHAIN/llvm/bin/clang" -target arm64e-apple-ios27.0 -fsyntax-only -x c -
+          # Probe 2: UniXNU's __builtin_xnu_type_summary patch.
+          printf '#if __has_builtin(__builtin_xnu_type_summary)\nok\n#endif\n' \
+            | "$UNIXNU_TOOLCHAIN/llvm/bin/clang" -target arm64e-apple-ios27.0 -E -x c - | grep -x ok
+          df -h / /var/tmp
+
+      - name: Save toolchain cache before any kernel failure
+        if: steps.tc-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.UNIXNU_TOOLCHAIN }}
+          key: ${{ steps.tc-cache.outputs.cache-primary-key }}
+
+      - name: Configure and build arm64e XNU + prelink
+        working-directory: framework
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          JOBS: '4'
+        run: |
+          ./unixnu defconfig "$DEFCONFIG" -D "$GITHUB_WORKSPACE/device"
+          ./unixnu build kernel -D "$GITHUB_WORKSPACE/device" -j 4
+
+      - name: Normalize and verify DarwinBoot fileset cpusubtype
+        if: success()
+        run: |
+          KERNEL=$(find "$UNIXNU_OUT" -path '*/kernel/kernel.macho' -print -quit)
+          test -n "$KERNEL"
+          python3 device/scripts/stamp-fileset-cpusubtype.py "$KERNEL" --apply --strict-loader --json
+          python3 device/scripts/stamp-fileset-cpusubtype.py "$KERNEL" --strict-loader --json
+          sha256sum "$KERNEL" > "$RUNNER_TEMP/kernel.sha256"
+          cat "$RUNNER_TEMP/kernel.sha256"
+
+      - name: Collect sanitized text logs and SHA-256 manifest only
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, re
+          from pathlib import Path
+          dest = Path(os.environ['RUNNER_TEMP']) / 'public-logs'
+          dest.mkdir(exist_ok=True)
+          logs = list(Path(os.environ['UNIXNU_OUT']).rglob('logs/*.log')) if Path(os.environ['UNIXNU_OUT']).is_dir() else []
+          if Path(os.environ['UNIXNU_OUT']).is_dir():
+              logs += list(Path(os.environ['UNIXNU_OUT']).rglob('snapshot-build.log'))
+          seen = set()
+          lines = []
+          for f in sorted(set(logs)):
+              raw = f.read_bytes()[-2_000_000:]
+              if b'\0' in raw:
+                  continue
+              text = raw.decode('utf-8', 'replace')
+              text = re.sub(r'https?://[^\s"\']*[?&](?:token|sig|signature|key|X-Amz-Signature)=[^\s"\']*',
+                            '***', text, flags=re.I)
+              rel = '__'.join(f.parts[-3:])
+              if rel in seen:
+                  continue
+              seen.add(rel)
+              out = dest / rel
+              out.write_text(text)
+              lines.append(f'{hashlib.sha256(text.encode()).hexdigest()}  {rel}')
+          ks = Path(os.environ['RUNNER_TEMP']) / 'kernel.sha256'
+          if ks.is_file():
+              lines.append(ks.read_text().strip())
+          (dest / 'SHA256SUMS.txt').write_text('\n'.join(lines) + '\n')
+          names = ('kernel-bootstrap.log', 'kernel.log', 'prelink.log')
+          tails = [h for name in names for h in list(Path(os.environ['UNIXNU_OUT']).rglob(name))[:1]] if Path(os.environ['UNIXNU_OUT']).is_dir() else []
+          tails += [h for h in Path(os.environ['UNIXNU_OUT']).rglob('archive-*-build-fileset-release-reference.log')][:1] if Path(os.environ['UNIXNU_OUT']).is_dir() else []
+          for h in tails:
+              print(f'===== {h} (last 120 lines) =====')
+              print('\n'.join(h.read_text(errors='replace').splitlines()[-120:]))
+          PY
+
+      - name: Upload build logs and hashes only (never kernels/IPSWs)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opd2601-linux-kernel-logs-${{ github.run_id }}
+          path: ${{ runner.temp }}/public-logs/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Remove Apple source-derived build tree
+        if: always()
+        run: rm -rf "$UNIXNU_OUT" framework/out device/build

@@ -66,9 +66,30 @@ python3 scripts/apply-board-fdt.py \
 
 ## 5. 编译内核与固件
 
-### XNU 内核（macOS + Apple clang）
+### XNU 内核（Apple clang 或带第 4 参数补丁的 Linux clang）
 
-必须使用 Apple clang（需要第四个 `__ptrauth` 参数语义）。建议直接使用仓库 `.github/workflows/kernel-build.yml` 在 GitHub Actions `macos-26` + `Xcode_26.6` 上构建（只上传脱敏文本日志，不上传任何含 Apple 版权代码的内核或 IPSW 文件）。
+内核源码 `os/base.h` 与 `IOCircularDataQueueImplementation.h` 使用 `__ptrauth(..., "authenticates-null-values")` 第 4 参数，**必须使用 Apple clang，或用 `patches/llvm/llvm-ptrauth-null-values.patch` 编译出的上游 clang**。不要在不支持该参数的 clang 上用 3 参数头文件退化产物上真机（`ucred.cr_label` 为空时 PAC 认证语义不一致）。建议直接使用仓库 `.github/workflows/kernel-build.yml`（`macos-26` + `Xcode_26.6`）或 `.github/workflows/linux-kernel-build.yml`（Ubuntu 24.04，自动套用 `scripts/prepare-linux-framework.py`、构建带第 4 参数支持的 clang、构建内核并自动执行 `stamp-fileset-cpusubtype.py --apply --strict-loader` 校验；只上传脱敏文本日志和 SHA-256，不上传任何含 Apple 版权代码的内核或 IPSW 文件）。
+
+在 Linux 本地手动构建时：
+
+```bash
+git clone https://github.com/UniXNU/UniXNU.git
+cd UniXNU && git checkout 5dc00d201496a1e7a72d1f5db23f041eb94ace1c
+python3 /path/to/UniXNU-opd2601/scripts/prepare-linux-framework.py --framework "$PWD"
+# 首次需要 root 构建交叉工具链（耗时约 1 小时；若启用 ccache 后续更快）
+sudo env UNIXNU_TOOLCHAIN=/opt/unixnu-linux python3 scripts/linux/setup-toolchain.py \
+  --package-manager none --llvm-config /usr/bin/llvm-config-18 -j 4 /opt/unixnu-linux
+sudo install -m 755 /path/to/UniXNU-opd2601/scripts/linux/{ditto,sw_vers} /usr/local/bin/
+sudo mv /usr/sbin/sysctl /usr/sbin/sysctl.procps  # 仅当 /usr/sbin/sysctl.procps 尚不存在时
+sudo install -m 755 /path/to/UniXNU-opd2601/scripts/linux/sysctl /usr/sbin/sysctl
+export UNIXNU_TOOLCHAIN=/opt/unixnu-linux
+./unixnu defconfig opd2601_bootstrap_defconfig -D /path/to/UniXNU-opd2601
+./unixnu build kernel -D /path/to/UniXNU-opd2601 -j 4
+python3 /path/to/UniXNU-opd2601/scripts/stamp-fileset-cpusubtype.py \
+  out/opd2601/*/kernel/kernel.macho --apply --strict-loader --json
+```
+
+若仍使用未打补丁的预编译 clang 做**纯本地管线冒烟**，需自行理解 3 参数退化仅用于测试构建脚本，产物严禁上机。
 
 本地 macOS 构建：
 
@@ -87,8 +108,8 @@ git apply "$UNIXNU_DEVICE/patches/framework/prepare-xnu-source.patch"
 
 进入 `uefi-opd2601` 仓库按其 README 执行：
 
-1. `scripts/prepare-workspace.sh --dir <workspace>`：克隆钉住 commit `58729eb...` 的 UEFI-Dali（关闭 sparse-checkout），初始化精确 gitlink 子模块（含 `Mu_Basecore` 内嵌 `libfdt`），打入精确 6 个 `Resources/MuPatches` 并用 `verify_mu_patches.py` 核验，最后覆盖 `overlay/`。
-   板级 `opd2601.dsc` 已配置 `ENABLE_SECUREBOOT = "0"`（因此**不需要 OpenSSL 子模块**）、256 MiB DXE Heap（arena 总 footprint 328 MiB）和 13 MHz `PcdTimerFreqOverwrite` 回退。
+1. `scripts/prepare-workspace.sh --dir <workspace>`：克隆钉住 commit `58729eb...` 的 UEFI-Dali（关闭 sparse-checkout），初始化精确 gitlink 子模块（含 `Mu_Basecore` 内嵌 `libfdt`、`mipisyst`、`libspdm`；后两者因 `.dec` 无条件 `[Includes]` 必须拉取），打入精确 6 个 `Resources/MuPatches` 并用 `verify_mu_patches.py` 核验，最后覆盖 `overlay/`。
+   板级 `opd2601.dsc` 已配置 `ENABLE_SECUREBOOT = "0"`（因此**不需要 OpenSSL 子模块**）、256 MiB DXE Heap（arena 总 footprint 328 MiB）和 13 MHz `PcdTimerFreqOverwrite` 回退。仅做 EDK II 编译验证时可先准备完整工作区并构建 BaseTools，但不要在内核 `payload.img` 未就绪或 `memory@0` 仍为 disabled 时跳过 preflight 去制作刷机镜像。
 2. 执行本仓库 `apply-board-fdt.py --fdt live.dtb --stock-boot boot.img --write --uefi-dir <workspace>` 并再跑一遍 `--check`（同步 `dts` `memory`、`board.toml` `dram_size`/`owned_memory_size`、UEFI `opd2601.toml`、`opd2601.dsc` 栈 PCD、`Mt6991PlatformLib.h` 宏，并验证不与 FDT 保留区冲突）。
 3. 通过 UniXNU 框架构建 `./unixnu build -D <本仓库> --uefi <workspace> --edk2 <workspace>/Mu_Basecore --unique-chip-id <HEX> --kernelcache <原版内核cache> kernel package payload firmware`。
    已核对框架 `cli.py` `cmd_build`：内部固定按 **kernel → package → payload → firmware** 顺序执行，确保 `payload.img` 在固件 preflight（`scripts/prepare-uefi-payload.py`）运行前已生成并拷入固件内嵌 FAT。

@@ -40,6 +40,8 @@ findings = [
     "Framework feeds.resolve on Format-2 resolves board-local package as kits/<kit> and unixnu-core/package as tree/package (holding UniXNUPkg and build.sh).",
     "Using 4 KiB pages on MT6991 with iPadOS 27 requires -uketextconsole and use_contiguous_hint=0 kernel arguments recorded in board.toml.",
     "CI host-check now runs scripts/check-gpu-hardware.py and tests/test_gpu_hardware.py alongside the existing board checks; .gitignore now ignores evidence/, *.so and *.ko so device evidence and proprietary GPU blobs are never committed.",
+    "board.toml kernel.archives uses non-LTO build-fileset-release-reference.py so Linux cctools-port (--disable-lto-support) can produce mach.release.bcm2837.unstripped.noctf.",
+    "Added manual linux-kernel-build.yml workflow (ABI-correct LLVM 4-arg __ptrauth clang, pinned actions/cache SHA 0057852bfaa89a56745cba8c7296529d2fc39830, Darwin sysctl shim, strict-loader kernel.macho verification, logs+SHA256-only upload); macOS kernel-build.yml now also verifies kernel.macho with strict loader rules.",
 ]
 completion = [
     "Configuration resolves to MT6991 SoC source, opd2601 device overlay and ipados-27.0.1-24A446 profile; archive_plan and patches.plan resolve without missing sources.",
@@ -54,6 +56,7 @@ evidence = [
     { kind = "source", reference = "board.toml", result = "Host checks check-board-inputs.py, framework defconfig/status --json, archive_plan (8 entries) and patches.plan (78 patches) succeeded against framework 5dc00d2." },
     { kind = "source", reference = "configs/opd2601_bootstrap_defconfig", result = "Bootstrap defconfig consumed by UniXNU defconfig on host." },
     { kind = "source", reference = "feeds.toml", result = "Local mt6991 SoC feed resolves from soc/mt6991 without external feed." },
+    { kind = "source", reference = "patches/framework/linux-arm64e-build.patch", result = "Applies cleanly (with prepare-xnu-source.patch) on clean framework 5dc00d2 via scripts/prepare-linux-framework.py, including second-run idempotency." },
 ]
 
 [[area]]
@@ -81,12 +84,15 @@ findings = [
     "firmware.py requires Resources/Scripts/mkbootimg.py in the workspace and verifies the output FD size equals 64 MiB (0x4000000).",
     "Firmware preflight script prepare-uefi-payload.py runs with cwd=ctx.tree and finds ctx.work/payload/payload.img, validating FAT signature and max size before copying to $UNIXNU_UEFI/out/opd2601-payload.img.",
     "Direct edk2 build via firmware.py needs ENABLE_SECUREBOOT=\"0\" in board.toml [firmware.defines] because stuart normally injects it.",
+    "Full EDK II CLANGPDB build linked a 64 MiB SILICIUM_UEFI.fd (0x4000000 bytes, _FVH at 0x0) on Linux with BaseTools and Mu_Basecore mipisyst/libspdm submodules initialized (AutoGen error 000E otherwise).",
+    "patches/framework/linux-arm64e-build.patch makes Linux kernel.py linux_env target the profile arch/iOS version (arm64e-apple-ios27.0 with -fptrauth-function-pointer-type-discrimination) and links host SETUP tools with libstdc++ -L path.",
 ]
 completion = [
     "Firmware overlay C sources pass -Werror syntax checks against real Mu/Silicium headers and overlay static checks; firmware preflight tested end-to-end on host with a synthetic 64 MiB FAT image.",
+    "Full host EDK II CLANGPDB compile/AutoGen/link of 64 MiB SILICIUM_UEFI.fd succeeded (exit 0) against the companion repository overlay.",
 ]
 limits = [
-    "Full EDK II build/AutoGen/link of SILICIUM_UEFI.fd and on-device UEFI execution have NOT been performed in this environment.",
+    "The host-linked 64 MiB SILICIUM_UEFI.fd embedded a synthetic test FAT via --skip-preflight and default arena FD_BASE=0xc0000000; it is NOT a bootable/flashable device image. On-device UEFI execution has NOT been performed.",
 ]
 next_action = [
     "Run full EDK II CLANGPDB build on a Linux host with BaseTools built and validate SEC memory map and GOP output on a spare device.",
@@ -94,6 +100,7 @@ next_action = [
 evidence = [
     { kind = "source", reference = "scripts/prepare-uefi-payload.py", result = "Preflight tested on host: rejects disabled placeholder memory and copies a valid 64 MiB FAT payload.img into UEFI out/ directory." },
     { kind = "source", reference = "board.toml", result = "Firmware PACKAGES_PATH, preflight hook and ENABLE_SECUREBOOT=\"0\" configured." },
+    { kind = "source", reference = "patches/framework/linux-arm64e-build.patch", result = "Verified applying on pinned framework 5dc00d2; companion uefi-opd2601 prepare-workspace.sh now initializes mipisyst and libspdm submodules." },
     { kind = "source", reference = "https://github.com/localhosts-A/UEFI-Dali/tree/58729eb922b608b3691fbc59c04b2f35e0de75d2", result = "Pinned upstream Mu-Silicium base from which MT6991Pkg and MuPatches were derived." },
 ]
 
@@ -165,6 +172,7 @@ findings = [
     "Both host planner and UEFI PlatformLib exclude /reserved-memory, memreserve entries, pkvm protected regions, chosen initrd and dynamic size+alloc-ranges pools before choosing windows.",
     "MemoryInitPei sorts mMap in place and dead-loops on overlaps at or above PcdSystemMemoryBase (0x80000000): UEFI PlatformLib MapMmioRange therefore refuses non-4K-aligned or overlapping MMIO ranges.",
     "collect-device-info.sh additionally writes read-only GPU diagnostics under <out>/gpu/, and tests/test_gpu_hardware.py adds ADT isolation coverage; DRAM window selection and fail-closed memory@0 behavior are unchanged.",
+    "tests/test_fileset_stamp.py (covered by shared tests/** path) adds host-only kernel Mach-O loader checks and does not touch DRAM window logic or the disabled memory@0 placeholder.",
 ]
 completion = [
     "Host unit tests (4 tests including end-to-end temp-repo CLI --write/--check) and synthetic FDT -> board dts/board.toml -> firmware preflight -> framework devicetree.generate ADT chain passed.",
@@ -177,6 +185,7 @@ next_action = [
 ]
 evidence = [
     { kind = "source", reference = "scripts/apply-board-fdt.py", result = "Host layout planner, writer and checker verified with synthetic multi-bank/reserved/dynamic-pool FDT; fixed collect_blocked tuple unpack bug in --check found during end-to-end test." },
+    { kind = "source", reference = "tests/test_fileset_stamp.py", result = "8 unit tests pass covering cpusubtype stamping, malformed headers, and strict DarwinBoot loader entry/segment/protection checks (owned under shared tests/** glob)." },
     { kind = "source", reference = "tests/test_board_fdt.py", result = "4 unit tests pass, including isolated temp-copy --write/--check roundtrip with UEFI overlay sync." },
     { kind = "source", reference = "dts/opd2601.dts", result = "Fail-closed disabled placeholder memory node verified present before live FDT application." },
 ]
@@ -469,6 +478,11 @@ components = [
 paths = [
     "scripts/package.sh",
     "scripts/prepare-uefi-payload.py",
+    "patches/llvm/**",
+    "patches/xnu-prelink/**",
+    "scripts/prepare-linux-framework.py",
+    "scripts/stamp-fileset-cpusubtype.py",
+    "scripts/linux/**",
 ]
 inputs = [
     "XnuPrelink kit and prelink step in UniXNU framework, original iPadOS 27.0.1 kernelcache for prelink, and built SILICIUM_UEFI.fd (exactly 64 MiB).",
@@ -486,12 +500,16 @@ findings = [
     "Framework cli.py cmd_build executes steps in fixed internal order kernel -> package -> payload -> firmware regardless of positional argument order: this guarantees payload.img exists before firmware preflight copies it into FD.",
     "MTK LK expects legacy LZ4 (lz4 -l) format when decompressing kernel payload; standard LZ4 frame format is rejected by some LK builds, so pack_boot.py round-trips via lz4 -d -c.",
     "pack_boot.py validates target partition names (only boot/boot_a/boot_b) and refuses packing when the configured UEFI arena overlaps FDT reserved regions.",
+    "scripts/stamp-fileset-cpusubtype.py aligns com.apple.kernel child cpusubtype to the outer MH_FILESET subtype and with --strict-loader mirrors DarwinBoot 3c757340 ParseKernelHeader/ParseKernel entry, LC_UNIXTHREAD, window, segment coverage and protection checks.",
+    "patches/llvm/llvm-ptrauth-null-values.patch applies cleanly on LLVM 58c46bae after framework llvm-xnu-builtin-type.patch; local prebuilt clang lacks arg 4 so local smoke rewrites headers to 3-arg form (pipeline test only, NOT boot-safe), whereas CI linux-kernel-build.yml builds ABI-correct 4-arg clang.",
+    "patches/xnu-prelink/reference-sections.patch fixes section_of() '?' comma-index crash in XnuPrelink fileset_match.py; scripts/linux/sysctl answers hw.memsize/hw.physicalcpu for XNU Makefiles.",
 ]
 completion = [
     "pack_boot.py unit tests pass including 64 MiB synthetic FD LZ4 roundtrip and shim 4096-byte layout; firmware preflight tested with a 64 MiB FAT image.",
+    "8 fileset stamp/strict-loader unit tests pass; prepare-linux-framework.py verified idempotent on clean framework 5dc00d2.",
 ]
 limits = [
-    "Final XNU kernel.macho prelink and full 64 MiB firmware FD were not built in this sandbox (requires Apple arm64e XNU toolchain and full Mu submodules).",
+    "ABI-correct prelinked kernel.macho and a payload-preflighted bootable FD are not yet produced. Host FD linked so far used a synthetic FAT and --skip-preflight. Local Linux smoke kernel (3-arg ptrauth fallback) must never be booted on hardware.",
 ]
 next_action = [
     "On a Linux build host with full Mu submodules and XNU toolchain, produce FD and boot image, verify SHA256SUMS and keep stock boot.img for recovery.",
@@ -499,7 +517,9 @@ next_action = [
 evidence = [
     { kind = "source", reference = "scripts/prepare-uefi-payload.py", result = "Firmware preflight hook validated on host with synthetic FAT image and disabled-memory guard." },
     { kind = "source", reference = "scripts/package.sh", result = "Identical-to-framework packaging entry script invoking unixnu release -D for this device repo." },
-    { kind = "source", reference = "board.toml", result = "XnuPrelink selected in components and archive plan resolved to 8 entries on framework 5dc00d2." },
+    { kind = "source", reference = "board.toml", result = "XnuPrelink selected in components and archive plan resolved to 8 entries on framework 5dc00d2; fileset-reference archive set to non-LTO snapshot mode." },
+    { kind = "source", reference = "scripts/stamp-fileset-cpusubtype.py", result = "Atomically rewrites only child cpusubtype 4-byte field under --apply; --strict-loader enforces DarwinBoot ParseKernel rules; 8 host unit tests pass." },
+    { kind = "source", reference = "patches/llvm/llvm-ptrauth-null-values.patch", result = "git apply --check verified on real LLVM commit 58c46bae21181fb4240cf964461bea738d96d50e files after llvm-xnu-builtin-type.patch." },
 ]
 
 [[area]]
