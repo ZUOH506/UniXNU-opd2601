@@ -45,6 +45,7 @@ findings = [
     "Linux toolchain cache key now hashes only toolchain-defining inputs (setup-toolchain.py, builtin-type patch and device LLVM patches) with prefix restore-keys so linux-arm64e-build.patch edits reuse LLVM; macOS kernel-build.yml fixed tomllib.load usage and prints bounded log tails (last 2 MB per log).",
     "macOS kernel-build.yml preflight now uses ./unixnu status --json -D <device> (which resolves component specs and patch_order through feeds/components/patches) and asserts ArmDTPlatform/ArmCpu are selected and patch plan is non-empty; native_source_storage_start no-op added for static ld64 weak_import resolution.",
     "macOS kernel-build.yml also widens build-fileset-release-reference.py native-stub regex to include opd2601_* before building, matching the Linux framework patch so snapshot reference links do not leave opd2601_ufs_probe_boot unresolved.",
+    "macOS kernel-build.yml log collection now also gathers snapshot-build.log and prints the newest snapshot-build.log undefined-symbol lines and tail, because archive-07 logs alone only report exit code 2.",
 ]
 completion = [
     "Configuration resolves to MT6991 SoC source, opd2601 device overlay and ipados-27.0.1-24A446 profile; archive_plan and patches.plan resolve without missing sources.",

@@ -106,6 +106,8 @@ jobs:
           dest = Path(os.environ['RUNNER_TEMP']) / 'public-logs'
           dest.mkdir(exist_ok=True)
           logs = list(Path('framework/out').rglob('logs/*.log')) if Path('framework/out').is_dir() else []
+          if Path('framework/out').is_dir():
+              logs += list(Path('framework/out').rglob('snapshot-build.log'))
           lines = []
           seen = set()
           for f in sorted(set(logs)):
@@ -130,6 +132,13 @@ jobs:
           for h in tails:
               print(f'===== {h} (last 100 lines) =====')
               print('\n'.join(h.read_text(errors='replace').splitlines()[-100:]))
+          snaps = sorted(Path('framework/out').rglob('snapshot-build.log'), key=lambda x: x.stat().st_mtime)
+          for h in snaps[-1:]:
+              print(f'===== {h} (undefined errors + last 60 lines) =====')
+              text = h.read_text(errors='replace').splitlines()
+              errs = [l for l in text if 'Undefined symbols' in l or 'ld: symbol(s)' in l]
+              print('\n'.join(errs[-20:]))
+              print('\n'.join(text[-60:]))
           PY
 
       - name: Upload build logs (never kernels/IPSWs)
