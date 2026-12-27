@@ -112,7 +112,12 @@
      - `xnu-host-cc` 带 `-nostdlib` 链接时找不到 `-lstdc++`；通过 `gcc -print-file-name=libstdc++.so` 自动补 `-L` 目录解决。
      - `prepare-xnu.py` 的 `libcc_kext.a` 原写死 `arm64`/iOS 17，现跟随目标架构与系统版本；`ipsw.py` 在 Linux 下用 Go 版 `ipsw fw aea` 处理 AEA（内核 cache 本身走 HTTP Range + `lzfse -decode`）。
    - 本地预编译 clang 不支持第 4 个 `__ptrauth` 参数，故本地冒烟仅在 `.cache/xnu-work` 与已安装到 `fakeroot`/`EXPORT_HDRS` 的头文件中把 `OS_PTRAUTH_SIGNED_PTR_AUTH_NULL` 临时退化为 3 参数（首次只改源码树未改 `fakeroot` 导致第 5 轮仍失败，同步全部副本后通过）。
-     本地冒烟实际跑通了 `firehose`（`libfirehose_kernel.a`）、`libcc_kext.a`、全部 BSD 目标与 `LDFILELIST bsd`，并推进到 osfmk 主体编译（在补 `__ARM_ARCH_8_2__` 宏后全量重编）。**3 参数退化内核不具备真机 `cr_label` 空指针 PAC 语义，绝不用于真机启动。**
+     本地冒烟在补齐 `-mcpu=apple-a12+dit+bti`（只增加 `+dit/+bti`，保留默认 `+aes/+sha2/+fullfp16`）后编译通过全部 C/汇编源码与 `link.filelist`（1067 个对象）。**3 参数退化内核不具备真机 `cr_label` 空指针 PAC 语义，绝不用于真机启动。**
+   - **本地第 11 轮端到端构建实测结果（2026-12-27，`./unixnu build kernel -j 2` exit 0）**：
+     - 处理了 `startup.o` 未删导致 make 不重编、不重新生成 `startup.o.json` 的问题后，bootstrap 链接失败被框架按设计容忍；7 项归档全部构建成功（corecrypto 双归档各 `529 kernel C sources; 0 failures`，`ArmDTPlatform`/`ArmCpu` 通过 `-Werror` 和 `arm64e-apple-ios27.0` 审计，`libpthread` 3 个真实源文件，`libOpd2601Stubs.a`，非 LTO RELEASE 快照参考归档）。
+     - 期间补齐两处真实链接问题并入库：`package/Opd2601Stubs.c` 增加空实现 `native_source_storage_start()`（`weak_import` 在静态 `ld64` 内核链接下仍要求解析）；`build-fileset-release-reference.py` 自动补桩正则加入 `opd2601_*`（否则快照参考链接缺 `_opd2601_ufs_probe_boot`）。
+     - 原生 `DEVELOPMENT` 内核正式链接成功，`XnuPrelink` 通过 HTTP Range 从官方 `iPad17,1..4_27.0.1_24A446` IPSW 提取并 `lzfse` 解压 kernelcache（SHA-256 `38e6d9fa…fc1780a`），产出 `kernel.macho`（`MH_FILESET`，95,207,424 字节）。`stamp-fileset-cpusubtype.py` 将子入口 `cpusubtype` 从 `0x80000002` 修正为 `0xC0000002` 后，`--strict-loader` 严格校验通过（`strict_loader: true`，子/外层与 DarwinBoot 几何/权限/窗口规则全过）。
+     - **不可上机边界**：除上述 3 参数头文件降级外，prelink 记录 `allow_missing=true`（闭包未解析引用 479 处、打桩函数 1923 个）、`mapping_complete=false`、`loadable=false`、`runtime_qualified=false`。该产物仅证明 Linux 交叉编译→归档→正式链接→prelink→DarwinBoot 格式校验整条管线贯通，产物与 Apple kernelcache 均未提交或上传。
 3. **ABI 正确的 LLVM 与 CI 构建链路**：
    - 新增 `patches/llvm/llvm-ptrauth-null-values.patch`（修改 `ParseDecl.cpp`、`SemaType.cpp`、`DiagnosticParseKinds.td`、`Attr.td`），已在真实 LLVM `58c46bae...` 源文件上验证：先 `git apply` `llvm-xnu-builtin-type.patch` 成功，再 `git apply --check` 本补丁成功。
    - `patches/xnu-prelink/reference-sections.patch` 修复 XnuPrelink `fileset_match.py` 中 `section_of` 返回 `'?'` 时 `.split(',')[1]` 越界问题（已在 `XnuPrelink` 钉住提交 `c645d76...` 上应用）。
@@ -124,7 +129,7 @@
 
 ## 5. 尚未执行 / 未验证的事项（必须如实告知用户）
 
-1. **ABI 正确的 prelinked `kernel.macho` 与含真实 `payload.img` 的可引导 FD**：截至本记录提交时，尚未拿到通过 prelink 且完成 `stamp-fileset-cpusubtype.py --strict-loader` 校验的 `kernel.macho`（Linux CI 首次构建和 macOS CI 为手动触发，结果以 Actions 运行日志为准）；上述完整 EDK II FD 内嵌的是合成测试 FAT，不能刷机。
+1. **ABI 正确且无未解析闭包的 `kernel.macho`、含真实 `payload.img` 的可引导 FD**：本地 3 参数降级冒烟虽已拿到 prelink 产物并通过 `--strict-loader` 格式校验，但其 ABI 头文件语义不完整且 `loadable=false`。云端 UEFI 工作流 `fd-host-build.yml` 已在 GitHub Actions run `52053889765` 中通过（同时验证 `memory@0` disabled 时 preflight exit 1 且含 `disabled` 字样；随后用合成 FAT 链接出 67,108,864 字节 FD，`0x28` 为 `_FVH`，SHA-256 `3d431794248841c2530c768d5c4fde9e320876f944cfc5686e7c010152ecbda6`，仅上传文本日志与哈希，未上传 FD）。上述 FD 内嵌合成测试 FAT，**不能刷机**。ABI 正确的云端 `kernel.macho` 仍需以 Linux/macOS Actions 实际完成日志为准。
 2. **远端 CI 构建结果以 GitHub Actions 实际日志为准**：`kernel-build.yml` 依赖 GitHub Actions `macos` 运行器及 Apple 构建环境；`linux-kernel-build.yml` 需完整编译 LLVM 与 XNU（数十分钟量级），不预写未发生的结果。
 3. **真机启动、显示刷新与内存交接**：未在 OPPO Pad 6 上启动 UEFI 或 XNU。特别是：
    - 命令模式 DSI 面板在 LK 不持续刷新的情况下，GOP 写入显存后屏幕是否实时更新未验证。
