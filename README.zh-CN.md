@@ -25,7 +25,7 @@
 
 ## 未完成（需要真机推进）
 
-- **ABI 正确、可用于启动链的 `kernel.macho` 与内嵌真实 `payload.img` 的 FD**：本地 Linux 交叉管线已端到端跑通（7 项归档 + 原生 `DEVELOPMENT` 链接 + prelink + `stamp-fileset-cpusubtype.py --apply --strict-loader` 校验全部通过，产出 95,207,424 字节的 `MH_FILESET`）；但本地冒烟临时把第 4 参数 `__ptrauth` 头文件降级为 3 参数，且 prelink 记录 `loadable=false`（`--allow-missing` 下有 479 处未解析闭包引用），因此本地冒烟内核**绝不能上机**。上机候选必须来自带 `llvm-ptrauth-null-values.patch` 的 clang（`linux-kernel-build.yml`）或 Apple clang（`kernel-build.yml`），并通过 strict-loader 与 prelink 装载检查。
+- **ABI 正确、可用于启动链的 `kernel.macho` 与内嵌真实 `payload.img` 的 FD**：本地 Linux 交叉管线已端到端跑通（7 项归档 + 原生 `DEVELOPMENT` 链接 + prelink + `stamp-fileset-cpusubtype.py --apply --strict-loader` 校验全部通过，产出 95,207,424 字节的 `MH_FILESET`）；但本地冒烟临时把第 4 参数 `__ptrauth` 头文件降级为 3 参数，且 `mapping_complete=false`（官方 OS profile 默认 `--allow-missing`，下有 479 处未解析闭包引用；XnuPrelink 对所有产物固定写 `loadable=false`/`runtime_qualified=false`，需真机验证后再评估），因此本地冒烟内核**绝不能上机**。上机候选必须来自带 `llvm-ptrauth-null-values.patch` 的 clang（`linux-kernel-build.yml`）或 Apple clang（`kernel-build.yml`），并通过 strict-loader 与 prelink 装载检查。
 - OPPO Pad 6 真机启动与控制台实测（需要先解锁 bootloader，并确认该机是否支持临时 boot）。
 - SMP 多核（默认 `smp=1`）、UFS 存储/根卷、触摸、Wi-Fi、音频、电源管理。
 - Immortalis-G925 GPU Metal 加速（现阶段不可行）；后续若需 GUI，只能研究 `GopFramebuffer` CPU 呈现驱动的 27.0.1 ABI 适配。
